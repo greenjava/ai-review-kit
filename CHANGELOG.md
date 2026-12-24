@@ -4,6 +4,14 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Tag-driven `Release` workflow: validates the tag format and that the tag is
+  on the default branch, extracts the matching `CHANGELOG.md` section and
+  creates the GitHub release with it.
+
 ## [0.2.0] - 2026-12-24
 
 Initial public release.

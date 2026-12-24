@@ -180,6 +180,19 @@ You pay only model tokens at your provider's rates plus GitHub Actions minutes
 (free on public repositories). Cost per review depends on the chosen model, the
 diff size and how many files the reviewer reads.
 
+## Releasing
+
+1. Move the `Unreleased` entries in [`CHANGELOG.md`](CHANGELOG.md) into a
+   `## [X.Y.Z] - YYYY-MM-DD` section on `main`.
+2. Push `main`, then create and push an annotated tag `vX.Y.Z` on that commit.
+3. The `Release` workflow validates the tag format, checks that the commit is
+   on the default branch, extracts the matching changelog section and creates
+   the GitHub release with those notes. It refuses to run if a release already
+   exists or if the changelog section is missing.
+
+The changelog itself is maintained manually; for automatic changelog generation
+from commit history, a tool such as release-please can be added later.
+
 ## Local development
 
 ```bash

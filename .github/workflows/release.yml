@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate tag and extract changelog
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Tag must match vX.Y.Z."; exit 1; }
+          version="${TAG#v}"
+          default_branch="${{ github.event.repository.default_branch }}"
+          git fetch --no-tags origin "$default_branch"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$default_branch"; then
+            echo "Tag $TAG is not on $default_branch; refusing to release." >&2
+            exit 1
+          fi
+          python3 - "$version" CHANGELOG.md "$RUNNER_TEMP/release-notes.md" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          version, changelog_path, out_path = sys.argv[1:4]
+          text = Path(changelog_path).read_text()
+          heading = re.compile(
+              rf"^## \[{re.escape(version)}\](?: - \d{{4}}-\d{{2}}-\d{{2}})?\s*$",
+              re.MULTILINE,
+          )
+          match = heading.search(text)
+          if match is None:
+              raise SystemExit(f"CHANGELOG.md has no '## [{version}]' section")
+          rest = text[match.end():]
+          next_heading = re.search(r"^## ", rest, re.MULTILINE)
+          section = rest[:next_heading.start()].strip() if next_heading else rest.strip()
+          if not section:
+              raise SystemExit(f"CHANGELOG.md section for {version} is empty")
+          Path(out_path).write_text(section + "\n")
+          PY
+          echo "Using release notes:" && cat "$RUNNER_TEMP/release-notes.md"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists." >&2
+            exit 1
+          fi
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
