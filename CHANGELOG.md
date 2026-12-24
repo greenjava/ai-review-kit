@@ -4,13 +4,22 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-24
 
 ### Added
 
 - Tag-driven `Release` workflow: validates the tag format and that the tag is
   on the default branch, extracts the matching `CHANGELOG.md` section and
   creates the GitHub release with it.
+- Readable Markdown review comments grouped by severity, with a verdict header,
+  summary, file locations and an advisory footer.
+
+### Changed
+
+- Typed review schema now includes a `summary` and findings with `severity`
+  (`blocking`, `warning`, `suggestion`), `file` and `comment` for both backends.
+- Reviewer prompt asks for actionable findings only, one per issue, and skips
+  style nitpicks.
 
 ## [0.2.0] - 2026-12-24
 

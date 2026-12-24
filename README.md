@@ -15,8 +15,9 @@ small stub workflows, a backend/model choice and an API key secret.
 
 ## Features
 
-- One typed review per pull request: `approve` or `request_changes`, with one
-  comment per finding naming the file and function.
+- One typed review per pull request: a Markdown comment with verdict header
+  (`✅ Approved` / `⚠️ Changes requested`), summary, and findings grouped by
+  severity (`blocking`, `warning`, `suggestion`) with the file path and comment.
 - The agent can read files at the PR head, read the test output, and submit its
   verdict; any other tool call and pushes are denied.
 - Tests run in a separate workflow without secrets, and the review runs from the
@@ -39,7 +40,7 @@ small stub workflows, a backend/model choice and an API key secret.
 3. Add `.github/ai-review.md` on the default branch with your review rules
    (optional; see [`examples/minimal/.github/ai-review.md`](examples/minimal/.github/ai-review.md)).
 
-The examples pin the reusable workflows to the `v0.2.0` tag; prefer pinning to
+The examples pin the reusable workflows to the `v0.3.0` tag; prefer pinning to
 a full commit SHA if you need immutability. The review workflow checks out its
 own Python code at the exact workflow commit (`job.workflow_sha`), so no
 version needs to be repeated inside the kit.

@@ -7,13 +7,17 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ai-review-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
 jobs:
   review:
     permissions:
       actions: read
       contents: read
       pull-requests: write
-    uses: greenjava/ai-review-kit/.github/workflows/review.yml@v0.2.0
+    uses: greenjava/ai-review-kit/.github/workflows/review.yml@v0.3.0
     with:
       # backend: litellm is the default. Use backend: mistral-agents with a
       # Mistral model ID (e.g. mistral-5-flash) for the Mistral Agents SDK.

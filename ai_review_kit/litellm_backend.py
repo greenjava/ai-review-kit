@@ -64,13 +64,34 @@ TOOLS: list[dict[str, Any]] = [
                         "type": "string",
                         "enum": ["approve", "request_changes"],
                     },
+                    "summary": {
+                        "type": "string",
+                        "description": "Short summary of the review.",
+                    },
                     "comments": {
                         "type": "array",
-                        "items": {"type": "string"},
-                        "description": "One comment per finding, naming the file and function.",
+                        "description": "One finding per issue, naming the file and function.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "severity": {
+                                    "type": "string",
+                                    "enum": ["blocking", "warning", "suggestion"],
+                                },
+                                "file": {
+                                    "type": "string",
+                                    "description": "Repository-relative path, or empty for a general finding.",
+                                },
+                                "comment": {
+                                    "type": "string",
+                                    "description": "Concise markdown explanation of the issue.",
+                                },
+                            },
+                            "required": ["severity", "file", "comment"],
+                        },
                     },
                 },
-                "required": ["verdict", "comments"],
+                "required": ["verdict", "summary", "comments"],
             },
         },
     },

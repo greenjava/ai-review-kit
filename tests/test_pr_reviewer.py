@@ -102,7 +102,7 @@ def test_litellm_with_test_results_submit_review_returns_the_verdict(
             response(
                 tool_call(
                     "submit_review",
-                    {"verdict": "approve", "comments": ["All tests pass."]},
+                    {"verdict": "approve", "summary": "All good.", "comments": [{"severity": "suggestion", "file": "more.py", "comment": "All tests pass."}]},
                     "call_2",
                 )
             ),
@@ -111,7 +111,10 @@ def test_litellm_with_test_results_submit_review_returns_the_verdict(
 
     result = litellm_backend.review_diff("diff", completion_fn=completion)
 
-    assert result == "Verdict: approve\n- All tests pass."
+    assert result.startswith("## 🤖 AI code review — ✅ Approved")
+    assert "All good." in result
+    assert "### 🔵 Suggestion" in result
+    assert "1. **`more.py`** — All tests pass." in result
     tool_messages = [
         message
         for call in completion.calls
@@ -142,7 +145,7 @@ def test_litellm_unknown_tools_are_denied_and_the_review_can_continue(
             response(
                 tool_call(
                     "submit_review",
-                    {"verdict": "request_changes", "comments": ["more.py, f: bug."]},
+                    {"verdict": "request_changes", "summary": "One issue.", "comments": [{"severity": "blocking", "file": "more.py", "comment": "more.py, f: bug."}]},
                     "call_2",
                 )
             ),
@@ -151,7 +154,10 @@ def test_litellm_unknown_tools_are_denied_and_the_review_can_continue(
 
     result = litellm_backend.review_diff("diff", completion_fn=completion)
 
-    assert result == "Verdict: request_changes\n- more.py, f: bug."
+    assert result.startswith("## 🤖 AI code review — ⚠️ Changes requested")
+    assert "One issue." in result
+    assert "### 🔴 Blocking" in result
+    assert "1. **`more.py`** — more.py, f: bug." in result
     tool_messages = [
         message
         for call in completion.calls
@@ -174,7 +180,7 @@ def test_litellm_provider_settings_are_passed_through(
             response(
                 tool_call(
                     "submit_review",
-                    {"verdict": "approve", "comments": []},
+                    {"verdict": "approve", "summary": "No issues.", "comments": []},
                 )
             )
         ]
@@ -211,7 +217,7 @@ def sdk_tool(name: str, arguments: dict[str, str]) -> agents.testing.ToolCallSte
 
 
 def sdk_review(verdict: str, comment: str) -> agents.testing.ReplyStep:
-    return agents.testing.reply(json.dumps({"verdict": verdict, "comments": [comment]}))
+    return agents.testing.reply(json.dumps({"verdict": verdict, "summary": "Summary.", "comments": [{"severity": "warning", "file": "more.py", "comment": comment}]}))
 
 
 def sdk_sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -250,7 +256,9 @@ def test_mistral_agents_with_test_results_returns_a_typed_review(
 
     result = mistral_agents_backend.review_diff("diff", agent=agent)
 
-    assert result == "Verdict: approve\n- All tests pass."
+    assert result.startswith("## 🤖 AI code review — ✅ Approved")
+    assert "Summary." in result
+    assert "1. **`more.py`** — All tests pass." in result
     model.assert_consumed()
 
 
@@ -288,3 +296,35 @@ def test_unknown_backend_fails_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
     result = pr_reviewer.review_diff("diff")
 
     assert result.startswith("Failed: unknown REVIEW_BACKEND")
+
+
+def test_format_review_groups_findings_by_severity() -> None:
+    review = common.Review(
+        verdict="request_changes",
+        summary="Two issues.",
+        comments=[
+            common.Finding(severity="suggestion", file="b.py", comment="nit"),
+            common.Finding(
+                severity="blocking", file="a.py", comment="first line\nsecond line"
+            ),
+            common.Finding(severity="warning", file="", comment="general warning"),
+        ],
+    )
+
+    text = common.format_review(review)
+
+    assert (
+        text.index("### 🔴 Blocking")
+        < text.index("### 🟡 Warning")
+        < text.index("### 🔵 Suggestion")
+    )
+    assert "1. **`a.py`** — first line\n   second line" in text
+    assert "1. **_general_** — general warning" in text
+    assert "Advisory AI review" in text
+
+
+def test_format_review_without_findings() -> None:
+    text = common.format_review(common.Review(verdict="approve"))
+
+    assert text.startswith("## 🤖 AI code review — ✅ Approved")
+    assert "_No findings._" in text

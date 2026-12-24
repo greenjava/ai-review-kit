@@ -7,22 +7,45 @@ import subprocess
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 DEFAULT_INSTRUCTIONS = (
     "You review pull requests. Read each file the diff changes with read_file. "
     "When the diff changes code or tests, read the test results with test_results. "
-    "Then submit your verdict, with one comment per finding that names the file "
-    "and the function."
+    "Then submit your verdict with submit_review: a short summary and one finding "
+    "per issue, each with a severity (blocking, warning or suggestion), the file "
+    "path, and a concise markdown comment naming the function when relevant. "
+    "Only report actionable issues; skip style nitpicks."
 )
 
 TIMEOUT_SECONDS = int(os.environ.get("REVIEW_TIMEOUT", "900"))
 MAX_TOOL_CHARS = int(os.environ.get("REVIEW_MAX_TOOL_CHARS", "20000"))
 
+Severity = Literal["blocking", "warning", "suggestion"]
+
+
+class Finding(BaseModel):
+    severity: Severity
+    file: str
+    comment: str
+
 
 class Review(BaseModel):
     verdict: Literal["approve", "request_changes"]
-    comments: list[str]
+    summary: str = ""
+    comments: list[Finding] = Field(default_factory=list)
+
+
+VERDICT_LABELS = {
+    "approve": "✅ Approved",
+    "request_changes": "⚠️ Changes requested",
+}
+
+SEVERITY_SECTIONS = [
+    ("blocking", "🔴 Blocking"),
+    ("warning", "🟡 Warning"),
+    ("suggestion", "🔵 Suggestion"),
+]
 
 
 def git(*args: str) -> str:
@@ -58,9 +81,32 @@ def read_file(path: str) -> str:
 
 
 def format_review(review: Review) -> str:
-    return "\n".join(
-        [f"Verdict: {review.verdict}", *(f"- {comment}" for comment in review.comments)]
-    )
+    lines = [
+        f"## 🤖 AI code review — {VERDICT_LABELS[review.verdict]}",
+        "",
+    ]
+    summary = review.summary.strip()
+    if summary:
+        lines += [summary, ""]
+    if not review.comments:
+        lines.append("_No findings._")
+        return "\n".join(lines).rstrip()
+    for severity, title in SEVERITY_SECTIONS:
+        findings = [finding for finding in review.comments if finding.severity == severity]
+        if not findings:
+            continue
+        lines += [f"### {title}", ""]
+        for number, finding in enumerate(findings, start=1):
+            path = finding.file.strip()
+            location = f"`{path}`" if path else "_general_"
+            comment = (
+                finding.comment.strip().replace("\r\n", "\n").replace("\n", "\n   ")
+            )
+            lines += [f"{number}. **{location}** — {comment}", ""]
+    lines += [
+        "<sub>Advisory AI review — required CI checks and human review remain the merge gate.</sub>"
+    ]
+    return "\n".join(lines).rstrip()
 
 
 def post(body: str) -> None:
