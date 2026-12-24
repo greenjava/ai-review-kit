@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from dataclasses import dataclass
@@ -15,8 +16,9 @@ DEFAULT_INSTRUCTIONS = (
     "When the diff changes code or tests, read the test results with test_results. "
     "Then submit your verdict with submit_review: a short summary and one finding "
     "per issue, each with a severity (blocking, warning or suggestion), the file "
-    "path, and a concise markdown comment naming the function when relevant. "
-    "Only report actionable issues; skip style nitpicks."
+    "path, the new-file line number when the issue applies to a changed line, and "
+    "a concise markdown comment naming the function when relevant. Only report "
+    "actionable issues; skip style nitpicks."
 )
 
 TIMEOUT_SECONDS = int(os.environ.get("REVIEW_TIMEOUT", "900"))
@@ -28,6 +30,7 @@ Severity = Literal["blocking", "warning", "suggestion"]
 class Finding(BaseModel):
     severity: Severity
     file: str
+    line: int | None = None
     comment: str
 
 
@@ -42,6 +45,13 @@ class ReviewOutcome:
     body: str
     blocking: bool = False
     verdict: str | None = None
+    review: Review | None = None
+
+
+def is_inline(finding: Finding) -> bool:
+    return bool(finding.file.strip()) and (
+        isinstance(finding.line, int) and finding.line > 0
+    )
 
 
 def review_outcome(review: Review) -> ReviewOutcome:
@@ -49,6 +59,7 @@ def review_outcome(review: Review) -> ReviewOutcome:
         body=format_review(review),
         blocking=any(finding.severity == "blocking" for finding in review.comments),
         verdict=review.verdict,
+        review=review,
     )
 
 
@@ -96,7 +107,13 @@ def read_file(path: str) -> str:
     return content
 
 
-def format_review(review: Review) -> str:
+def format_review(review: Review, exclude_inline: bool = False) -> str:
+    inline_count = sum(1 for finding in review.comments if is_inline(finding))
+    comments = (
+        [finding for finding in review.comments if not is_inline(finding)]
+        if exclude_inline
+        else review.comments
+    )
     lines = [
         f"## 🤖 AI code review — {VERDICT_LABELS[review.verdict]}",
         "",
@@ -104,11 +121,14 @@ def format_review(review: Review) -> str:
     summary = review.summary.strip()
     if summary:
         lines += [summary, ""]
-    if not review.comments:
-        lines.append("_No findings._")
+    if not comments:
+        if exclude_inline and inline_count:
+            lines.append(f"_{inline_count} finding(s) posted as inline comments._")
+        else:
+            lines.append("_No findings._")
         return "\n".join(lines).rstrip()
     for severity, title in SEVERITY_SECTIONS:
-        findings = [finding for finding in review.comments if finding.severity == severity]
+        findings = [finding for finding in comments if finding.severity == severity]
         if not findings:
             continue
         lines += [f"### {title}", ""]
@@ -119,6 +139,8 @@ def format_review(review: Review) -> str:
                 finding.comment.strip().replace("\r\n", "\n").replace("\n", "\n   ")
             )
             lines += [f"{number}. **{location}** — {comment}", ""]
+    if exclude_inline and inline_count:
+        lines += ["", f"_{inline_count} finding(s) posted as inline comments._"]
     lines += [
         "<sub>Advisory AI review — required CI checks and human review remain the merge gate.</sub>"
     ]
@@ -133,6 +155,57 @@ def post(body: str) -> None:
     subprocess.run(
         ["gh", "pr", "review", number, "--comment", "--body", body], check=True
     )
+
+
+def post_review(outcome: ReviewOutcome) -> None:
+    number = os.environ.get("PR_NUMBER")
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    review = outcome.review
+    inline = (
+        [finding for finding in review.comments if is_inline(finding)]
+        if review is not None
+        else []
+    )
+    if not number or not repo or not inline or review is None:
+        post(outcome.body)
+        return
+    payload: dict[str, object] = {
+        "event": "COMMENT",
+        "body": format_review(review, exclude_inline=True),
+        "comments": [
+            {
+                "path": finding.file.strip(),
+                "line": finding.line,
+                "side": "RIGHT",
+                "body": f"**{dict(SEVERITY_SECTIONS)[finding.severity]}**\n\n"
+                + finding.comment.strip(),
+            }
+            for finding in inline
+        ],
+    }
+    head = os.environ.get("HEAD", "").strip()
+    if head:
+        payload["commit_id"] = head
+    result = subprocess.run(
+        [
+            "gh",
+            "api",
+            "--method",
+            "POST",
+            f"repos/{repo}/pulls/{number}/reviews",
+            "--input",
+            "-",
+        ],
+        input=json.dumps(payload),
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        print(
+            "::warning::Failed to post inline comments "
+            f"({result.stderr.strip()}); falling back to a single review comment."
+        )
+        post(outcome.body)
 
 
 def set_status(state: str, description: str) -> None:

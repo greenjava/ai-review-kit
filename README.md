@@ -17,7 +17,9 @@ small stub workflows, a backend/model choice and an API key secret.
 
 - One typed review per pull request: a Markdown comment with verdict header
   (`✅ Approved` / `⚠️ Changes requested`), summary, and findings grouped by
-  severity (`blocking`, `warning`, `suggestion`) with the file path and comment.
+  severity (`blocking`, `warning`, `suggestion`). Findings tied to a changed
+  line are posted as inline review comments with the diff context; the rest
+  stay in the summary.
 - The agent can read files at the PR head, read the test output, and submit its
   verdict; any other tool call and pushes are denied.
 - Tests run in a separate workflow without secrets, and the review runs from the
@@ -40,7 +42,7 @@ small stub workflows, a backend/model choice and an API key secret.
 3. Add `.github/ai-review.md` on the default branch with your review rules
    (optional; see [`examples/minimal/.github/ai-review.md`](examples/minimal/.github/ai-review.md)).
 
-The examples pin the reusable workflows to the `v0.4.2` tag; prefer pinning to
+The examples pin the reusable workflows to the `v0.5.0` tag; prefer pinning to
 a full commit SHA if you need immutability. The review workflow checks out its
 own Python code at the exact workflow commit (`job.workflow_sha`), so no
 version needs to be repeated inside the kit.
@@ -132,9 +134,39 @@ workflow.
 | `opt_in_label` | no | `ai-review` | Label that authorizes a review when present. |
 | `block_on` | no | `blocking` | Merge-gate threshold: `blocking`, `request_changes` or `never`. |
 | `status_context` | no | `review / review` | Commit status context posted on the PR head for branch protection. |
+| `app_id` | no | `''` | Optional GitHub App ID to post as `<app-name>[bot]` instead of `github-actions[bot]`. |
 
-Secret: `LLM_API_KEY` (optional for providers without API key, such as local
-Ollama).
+Secrets: `LLM_API_KEY` (optional for providers without API key, such as local
+Ollama) and `APP_PRIVATE_KEY` (optional, only with `app_id`).
+
+## Custom bot identity (GitHub App)
+
+Reviews and commit statuses posted with the workflow `GITHUB_TOKEN` appear as
+`github-actions[bot]`; that name cannot be changed. To show a custom bot name
+such as `atrium-reviewer[bot]`, create a GitHub App and pass its ID and private
+key:
+
+1. Create a GitHub App (for example `atrium-reviewer`), disable its webhook and
+   grant repository permissions: Contents read, Pull requests read and write,
+   Commit statuses read and write.
+2. Install the app on the repositories that use the reviewer and note its App
+   ID.
+3. Store the private key as an `APP_PRIVATE_KEY` repository or organization
+   secret.
+4. Pass `app_id` to the reusable workflow and map the secret:
+
+```yaml
+with:
+  model: mistral/mistral-5-flash
+  app_id: '123456'
+secrets:
+  LLM_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+  APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+```
+
+The review job uses `actions/create-github-app-token` to mint a short-lived
+installation token for reviews, comments and statuses; artifacts and checkout
+still use the workflow token.
 
 ## Who can trigger a review
 

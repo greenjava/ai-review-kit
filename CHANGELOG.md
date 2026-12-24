@@ -4,6 +4,19 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-24
+
+### Added
+
+- Inline pull request review comments with diff context for findings that
+  include a new-file line number; findings without a line stay in the review
+  summary, and posting falls back to a single review comment if GitHub rejects
+  an inline location.
+- Optional GitHub App bot identity via the `app_id` input and
+  `APP_PRIVATE_KEY` secret using `actions/create-github-app-token`, so reviews
+  appear under `<app-name>[bot]` instead of `github-actions[bot]`.
+- `line` field on findings and prompt guidance to report changed-line numbers.
+
 ## [0.4.2] - 2026-12-24
 
 ### Fixed

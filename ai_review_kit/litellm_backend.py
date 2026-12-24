@@ -83,6 +83,10 @@ TOOLS: list[dict[str, Any]] = [
                                     "type": "string",
                                     "description": "Repository-relative path, or empty for a general finding.",
                                 },
+                                "line": {
+                                    "type": "integer",
+                                    "description": "New-file line number in the diff when the finding applies to a changed line; omit otherwise.",
+                                },
                                 "comment": {
                                     "type": "string",
                                     "description": "Concise markdown explanation of the issue.",

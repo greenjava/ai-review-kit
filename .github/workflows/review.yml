@@ -61,8 +61,17 @@ on:
         type: string
         required: false
         default: 'review / review'
+      app_id:
+        description: >-
+          Optional GitHub App ID used to post reviews, comments and commit
+          statuses under the app's bot identity instead of github-actions[bot].
+        type: string
+        required: false
+        default: ''
     secrets:
       LLM_API_KEY:
+        required: false
+      APP_PRIVATE_KEY:
         required: false
 
 permissions:
@@ -94,10 +103,18 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
 
+      - name: Create review bot token
+        id: bot
+        if: inputs.app_id != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
       - name: Validate artifact and authorize the review
         id: authorize
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.bot.outputs.token || github.token }}
           HEAD: ${{ github.event.workflow_run.head_sha }}
           ALLOWED_AUTHORS: ${{ inputs.allowed_authors }}
           ALLOWED_ASSOCIATIONS: ${{ inputs.allowed_associations }}
@@ -175,7 +192,7 @@ jobs:
       - name: Review the pull request
         if: steps.authorize.outputs.authorized == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.bot.outputs.token || github.token }}
           HEAD: ${{ github.event.workflow_run.head_sha }}
           REVIEW_BACKEND: ${{ inputs.backend }}
           LLM_MODEL: ${{ inputs.model }}

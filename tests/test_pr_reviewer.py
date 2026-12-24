@@ -332,6 +332,69 @@ def test_format_review_without_findings() -> None:
     assert "_No findings._" in text
 
 
+def test_format_review_can_exclude_inline_findings() -> None:
+    review = common.Review(
+        verdict="request_changes",
+        summary="One inline, one general.",
+        comments=[
+            common.Finding(
+                severity="blocking", file="src/lib.rs", line=12, comment="bug"
+            ),
+            common.Finding(severity="warning", file="", comment="general warning"),
+        ],
+    )
+
+    text = common.format_review(review, exclude_inline=True)
+
+    assert "### 🔴 Blocking" not in text
+    assert "### 🟡 Warning" in text
+    assert "general warning" in text
+    assert "1 finding(s) posted as inline comments." in text
+
+
+def test_post_review_posts_inline_comments(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PR_NUMBER", "10")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("HEAD", "abc123")
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(common.subprocess, "run", fake_run)
+    outcome = common.review_outcome(
+        common.Review(
+            verdict="request_changes",
+            summary="One inline, one general.",
+            comments=[
+                common.Finding(
+                    severity="blocking", file="src/lib.rs", line=12, comment="bug"
+                ),
+                common.Finding(severity="warning", file="", comment="general warning"),
+            ],
+        )
+    )
+
+    common.post_review(outcome)
+
+    args, kwargs = calls[0]
+    assert args[:4] == ["gh", "api", "--method", "POST"]
+    payload = json.loads(kwargs["input"])
+    assert payload["commit_id"] == "abc123"
+    assert payload["event"] == "COMMENT"
+    assert payload["comments"] == [
+        {
+            "path": "src/lib.rs",
+            "line": 12,
+            "side": "RIGHT",
+            "body": "**🔴 Blocking**\n\nbug",
+        }
+    ]
+    assert "general warning" in payload["body"]
+    assert "1 finding(s) posted as inline comments." in payload["body"]
+
+
 def test_should_block_modes() -> None:
     blocking = common.ReviewOutcome(
         body="", blocking=True, verdict="request_changes"
