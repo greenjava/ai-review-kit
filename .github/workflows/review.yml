@@ -176,6 +176,7 @@ jobs:
         if: steps.authorize.outputs.authorized == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.workflow_run.head_sha }}
           REVIEW_BACKEND: ${{ inputs.backend }}
           LLM_MODEL: ${{ inputs.model }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}

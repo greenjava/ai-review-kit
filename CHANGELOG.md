@@ -4,6 +4,13 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-24
+
+### Fixed
+
+- Pass the pull request head SHA as `HEAD` to the review step so the reviewer
+  diffs and reads files at the PR head instead of the default branch checkout.
+
 ## [0.4.1] - 2026-12-24
 
 ### Added
