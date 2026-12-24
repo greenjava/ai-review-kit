@@ -53,11 +53,23 @@ def main() -> None:
     try:
         block = should_block(outcome, mode)
     except ValueError as exc:
+        common.set_status("failure", "Invalid AI review configuration")
         print(f"::error::{exc}")
         raise SystemExit(1) from exc
-    if block:
-        print("::error::Blocking AI review findings were found; failing the review check.")
+    failed = outcome.verdict is None and mode != "never"
+    if block or failed:
+        description = (
+            "Blocking AI review findings" if block else "AI review did not complete"
+        )
+        common.set_status("failure", description)
+        message = (
+            "Blocking AI review findings were found"
+            if block
+            else "The AI review did not complete"
+        )
+        print(f"::error::{message}; failing the review check.")
         raise SystemExit(1)
+    common.set_status("success", "AI review passed")
 
 
 if __name__ == "__main__":

@@ -370,6 +370,55 @@ def test_main_fails_when_blocking_findings(monkeypatch: pytest.MonkeyPatch) -> N
     assert posted == ["body"]
 
 
+def test_set_status_posts_commit_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setenv("REVIEW_STATUS_SHA", "abc123")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("REVIEW_STATUS_CONTEXT", "review / review")
+    monkeypatch.setattr(
+        common.subprocess,
+        "run",
+        lambda args, check: calls.append(args),
+    )
+
+    common.set_status("failure", "Blocking AI review findings")
+
+    assert calls == [
+        [
+            "gh",
+            "api",
+            "repos/owner/repo/statuses/abc123",
+            "-f",
+            "state=failure",
+            "-f",
+            "context=review / review",
+            "-f",
+            "description=Blocking AI review findings",
+        ]
+    ]
+
+
+def test_main_fails_when_review_did_not_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("REVIEW_BLOCK_ON", "blocking")
+    monkeypatch.setattr(common, "git", lambda *args: "diff")
+    posted: list[str] = []
+    monkeypatch.setattr(common, "post", posted.append)
+    monkeypatch.setattr(common, "set_status", lambda *args: None)
+    monkeypatch.setattr(
+        pr_reviewer,
+        "review_diff",
+        lambda diff: common.ReviewOutcome(body="Failed: model error"),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        pr_reviewer.main()
+
+    assert exc.value.code == 1
+    assert posted == ["Failed: model error"]
+
+
 def test_main_succeeds_when_advisory(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REVIEW_BLOCK_ON", "never")
     monkeypatch.setattr(common, "git", lambda *args: "diff")

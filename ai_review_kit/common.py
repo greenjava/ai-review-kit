@@ -133,3 +133,25 @@ def post(body: str) -> None:
     subprocess.run(
         ["gh", "pr", "review", number, "--comment", "--body", body], check=True
     )
+
+
+def set_status(state: str, description: str) -> None:
+    sha = os.environ.get("REVIEW_STATUS_SHA", "").strip()
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    if not sha or not repo:
+        return
+    context = os.environ.get("REVIEW_STATUS_CONTEXT", "review / review").strip()
+    subprocess.run(
+        [
+            "gh",
+            "api",
+            f"repos/{repo}/statuses/{sha}",
+            "-f",
+            f"state={state}",
+            "-f",
+            f"context={context or 'review / review'}",
+            "-f",
+            f"description={description[:140]}",
+        ],
+        check=True,
+    )

@@ -56,6 +56,11 @@ on:
         type: string
         required: false
         default: blocking
+      status_context:
+        description: Commit status context posted on the PR head for branch protection.
+        type: string
+        required: false
+        default: 'review / review'
     secrets:
       LLM_API_KEY:
         required: false
@@ -64,6 +69,7 @@ permissions:
   actions: read
   contents: read
   pull-requests: write
+  statuses: write
 
 jobs:
   review:
@@ -96,15 +102,16 @@ jobs:
           ALLOWED_AUTHORS: ${{ inputs.allowed_authors }}
           ALLOWED_ASSOCIATIONS: ${{ inputs.allowed_associations }}
           OPT_IN_LABEL: ${{ inputs.opt_in_label }}
+          STATUS_CONTEXT: ${{ inputs.status_context }}
         run: |
           set -euo pipefail
           number=$(head -c 20 "$RUNNER_TEMP/tests/pr-number")
           [[ "$number" =~ ^[0-9]+$ ]] || { echo "The artifact's PR number is not a number."; exit 1; }
-          pr_json=$(gh pr view "$number" --json headRefOid,baseRefOid,author,authorAssociation,labels)
-          pr_head=$(jq -r '.headRefOid' <<<"$pr_json")
-          base=$(jq -r '.baseRefOid' <<<"$pr_json")
-          author=$(jq -r '.author.login' <<<"$pr_json")
-          association=$(jq -r '.authorAssociation' <<<"$pr_json")
+          pr_json=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number")
+          pr_head=$(jq -r '.head.sha' <<<"$pr_json")
+          base=$(jq -r '.base.sha' <<<"$pr_json")
+          author=$(jq -r '.user.login' <<<"$pr_json")
+          association=$(jq -r '.author_association' <<<"$pr_json")
           labels=$(jq -r '[.labels[].name] | join(",")' <<<"$pr_json")
           [ "$pr_head" = "$HEAD" ] || { echo "PR $number's head is not the tested commit: a newer push gets its own run."; exit 1; }
           git fetch --no-tags origin "refs/pull/$number/head"
@@ -133,6 +140,10 @@ jobs:
             message="Review not authorized for @$author ($association). Add the '$OPT_IN_LABEL' label or ask a maintainer."
             echo "$message"
             echo "$message" >> "$GITHUB_STEP_SUMMARY"
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD" \
+              -f state=success \
+              -f context="$STATUS_CONTEXT" \
+              -f description="AI review skipped: not authorized" >/dev/null
           fi
 
       - name: Check out the review kit
@@ -164,6 +175,7 @@ jobs:
       - name: Review the pull request
         if: steps.authorize.outputs.authorized == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           REVIEW_BACKEND: ${{ inputs.backend }}
           LLM_MODEL: ${{ inputs.model }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
@@ -171,6 +183,8 @@ jobs:
           LLM_API_BASE: ${{ inputs.api_base }}
           LLM_REASONING_EFFORT: ${{ inputs.reasoning_effort }}
           REVIEW_BLOCK_ON: ${{ inputs.block_on }}
+          REVIEW_STATUS_SHA: ${{ github.event.workflow_run.head_sha }}
+          REVIEW_STATUS_CONTEXT: ${{ inputs.status_context }}
           TEST_RESULTS: ${{ runner.temp }}/tests/test-results.txt
           REVIEW_INSTRUCTIONS: ${{ inputs.instructions_path }}
         run: PYTHONPATH="$GITHUB_WORKSPACE/.ai-review-kit" python -m ai_review_kit.pr_reviewer

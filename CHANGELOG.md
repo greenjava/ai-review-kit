@@ -4,6 +4,22 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-24
+
+### Added
+
+- The review workflow posts a commit status on the PR head (`review / review`
+  by default, configurable with `status_context`) so branch protection can
+  require it; unauthorized reviews report a successful skipped status.
+- Caller examples grant `statuses: write` for the review job.
+
+### Fixed
+
+- Read PR metadata through the REST API in the authorization step because
+  `gh pr view --json` does not expose `authorAssociation`.
+- Pass `GH_TOKEN` to the review step so the reviewer can post comments and
+  commit statuses.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

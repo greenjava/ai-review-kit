@@ -40,7 +40,7 @@ small stub workflows, a backend/model choice and an API key secret.
 3. Add `.github/ai-review.md` on the default branch with your review rules
    (optional; see [`examples/minimal/.github/ai-review.md`](examples/minimal/.github/ai-review.md)).
 
-The examples pin the reusable workflows to the `v0.4.0` tag; prefer pinning to
+The examples pin the reusable workflows to the `v0.4.1` tag; prefer pinning to
 a full commit SHA if you need immutability. The review workflow checks out its
 own Python code at the exact workflow commit (`job.workflow_sha`), so no
 version needs to be repeated inside the kit.
@@ -131,6 +131,7 @@ workflow.
 | `allowed_associations` | no | `OWNER,MEMBER,COLLABORATOR` | Comma-separated `authorAssociation` values allowed automatically. |
 | `opt_in_label` | no | `ai-review` | Label that authorizes a review when present. |
 | `block_on` | no | `blocking` | Merge-gate threshold: `blocking`, `request_changes` or `never`. |
+| `status_context` | no | `review / review` | Commit status context posted on the PR head for branch protection. |
 
 Secret: `LLM_API_KEY` (optional for providers without API key, such as local
 Ollama).
@@ -173,15 +174,21 @@ Findings are reported with a severity:
 - `warning`: issue to fix, not blocking by default;
 - `suggestion`: optional improvement.
 
-The review job posts its comment, then fails the check when the configured
-threshold is reached (`block_on`, default `blocking`). To turn that failed check
-into an actual merge block, require the review check in the repository's branch
-protection or ruleset for the target branch (for example `dev`):
+The review job posts its comment, then reports a **commit status** on the PR head
+SHA (context `review / review` by default, configurable with `status_context`).
+It reports `failure` when the threshold is reached (`block_on`, default
+`blocking`) or when the review did not complete, and `success` otherwise. The
+caller job needs `statuses: write` permission. Unauthorized reviews post a
+successful status with "AI review skipped: not authorized" and do not call the
+model.
+
+To turn this into an actual merge block, require the status check in the
+repository's branch protection or ruleset for the target branch (for example
+`dev`):
 
 1. Settings → Rules → Rulesets (or Branches) on the target branch;
 2. enable "Require status checks to pass";
-3. add the AI review check reported by the reusable workflow (`review / review`
-   with the example caller workflow job id `review`).
+3. add the AI review status context (`review / review` by default).
 
 Modes:
 
@@ -200,7 +207,8 @@ approval, so the built-in token restriction on approvals does not apply.
 - Pull request code never runs with secrets. `tests.yml` runs on `pull_request`
   with `contents: read` and no secrets.
 - `review.yml` runs from the default branch on `workflow_run`, with
-  `actions: read`, `contents: read`, `pull-requests: write` only.
+  `actions: read`, `contents: read`, `pull-requests: write`, `statuses: write`
+  only.
 - The downloaded artifact is untrusted: the pull request number must be numeric
   and must still point at the tested head SHA, otherwise the job stops.
 - The reviewer is read-only: `read_file` uses `git show` on the PR head,
