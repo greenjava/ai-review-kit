@@ -228,3 +228,6 @@ def set_status(state: str, description: str) -> None:
         ],
         check=True,
     )
+    marker = os.environ.get("REVIEW_STATUS_MARKER", "").strip()
+    if marker:
+        Path(marker).write_text("posted\n")

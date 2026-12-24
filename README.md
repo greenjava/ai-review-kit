@@ -42,7 +42,7 @@ small stub workflows, a backend/model choice and an API key secret.
 3. Add `.github/ai-review.md` on the default branch with your review rules
    (optional; see [`examples/minimal/.github/ai-review.md`](examples/minimal/.github/ai-review.md)).
 
-The examples pin the reusable workflows to the `v0.5.0` tag; prefer pinning to
+The examples pin the reusable workflows to the `v0.5.1` tag; prefer pinning to
 a full commit SHA if you need immutability. The review workflow checks out its
 own Python code at the exact workflow commit (`job.workflow_sha`), so no
 version needs to be repeated inside the kit.
@@ -208,11 +208,11 @@ Findings are reported with a severity:
 
 The review job posts its comment, then reports a **commit status** on the PR head
 SHA (context `review / review` by default, configurable with `status_context`).
-It reports `failure` when the threshold is reached (`block_on`, default
-`blocking`) or when the review did not complete, and `success` otherwise. The
-caller job needs `statuses: write` permission. Unauthorized reviews post a
-successful status with "AI review skipped: not authorized" and do not call the
-model.
+Authorized attempts first report `pending`, then `failure` when the threshold is
+reached (`block_on`, default `blocking`), when setup/execution fails, or when the
+job is cancelled before completion, and `success` otherwise. The caller job
+needs `statuses: write` permission. Unauthorized reviews post a successful
+status with "AI review skipped: not authorized" and do not call the model.
 
 To turn this into an actual merge block, require the status check in the
 repository's branch protection or ruleset for the target branch (for example

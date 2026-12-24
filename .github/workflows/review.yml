@@ -163,6 +163,19 @@ jobs:
               -f description="AI review skipped: not authorized" >/dev/null
           fi
 
+      - name: Mark AI review as pending
+        if: steps.authorize.outputs.authorized == 'true'
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token || github.token }}
+          HEAD: ${{ github.event.workflow_run.head_sha }}
+          STATUS_CONTEXT: ${{ inputs.status_context }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD" \
+            -f state=pending \
+            -f context="$STATUS_CONTEXT" \
+            -f description="AI review in progress" >/dev/null
+
       - name: Check out the review kit
         if: steps.authorize.outputs.authorized == 'true'
         uses: actions/checkout@v7
@@ -203,6 +216,22 @@ jobs:
           REVIEW_BLOCK_ON: ${{ inputs.block_on }}
           REVIEW_STATUS_SHA: ${{ github.event.workflow_run.head_sha }}
           REVIEW_STATUS_CONTEXT: ${{ inputs.status_context }}
+          REVIEW_STATUS_MARKER: ${{ runner.temp }}/review-status-posted
           TEST_RESULTS: ${{ runner.temp }}/tests/test-results.txt
           REVIEW_INSTRUCTIONS: ${{ inputs.instructions_path }}
         run: PYTHONPATH="$GITHUB_WORKSPACE/.ai-review-kit" python -m ai_review_kit.pr_reviewer
+
+      - name: Record AI review failure
+        if: steps.authorize.outputs.authorized == 'true' && (failure() || cancelled())
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token || github.token }}
+          HEAD: ${{ github.event.workflow_run.head_sha }}
+          STATUS_CONTEXT: ${{ inputs.status_context }}
+          STATUS_MARKER: ${{ runner.temp }}/review-status-posted
+        run: |
+          set -euo pipefail
+          if [ -f "$STATUS_MARKER" ]; then exit 0; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD" \
+            -f state=failure \
+            -f context="$STATUS_CONTEXT" \
+            -f description="AI review did not complete" >/dev/null

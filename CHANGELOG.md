@@ -4,6 +4,17 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] - 2026-12-24
+
+### Fixed
+
+- Authorized review attempts now post a `pending` commit status before setup
+  and model work, and record `failure` if setup, execution or cancellation
+  prevents completion, so an earlier skipped success cannot mask a failed
+  review attempt.
+- Review status posting writes a marker used to avoid overwriting a blocking
+  failure status with a generic failure.
+
 ## [0.5.0] - 2026-12-24
 
 ### Added
