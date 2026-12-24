@@ -24,6 +24,7 @@ from .common import (
     instructions,
     read_file as read_file_at_head,
     review_outcome,
+    search_code as search_code_at_head,
     test_results_file,
 )
 
@@ -35,13 +36,38 @@ TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Read a file of the repository at the PR's head.",
+            "description": "Read a file of the repository at the PR's head; use start_line/end_line to read large files in full chunks.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Repository-relative path."}
+                    "path": {"type": "string", "description": "Repository-relative path."},
+                    "start_line": {
+                        "type": "integer",
+                        "description": "First line to read (1-based), optional.",
+                    },
+                    "end_line": {
+                        "type": "integer",
+                        "description": "Last line to read (inclusive), optional.",
+                    },
                 },
                 "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_code",
+            "description": "Search tracked files at the PR head for a literal string and return matching file, line and text.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Literal text to find in the repository.",
+                    }
+                },
+                "required": ["query"],
             },
         },
     },
@@ -109,8 +135,22 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> tuple[str, str | None
         path = arguments.get("path")
         if not isinstance(path, str) or not path:
             return "Error: read_file requires a string path.", None
+        start_line = arguments.get("start_line")
+        end_line = arguments.get("end_line")
+        if start_line is not None and not isinstance(start_line, int):
+            return "Error: start_line must be an integer.", None
+        if end_line is not None and not isinstance(end_line, int):
+            return "Error: end_line must be an integer.", None
         try:
-            return read_file_at_head(path), None
+            return read_file_at_head(path, start_line, end_line), None
+        except Exception as exc:
+            return f"Error: {exc}", None
+    if name == "search_code":
+        query = arguments.get("query")
+        if not isinstance(query, str) or not query:
+            return "Error: search_code requires a non-empty string query.", None
+        try:
+            return search_code_at_head(query), None
         except Exception as exc:
             return f"Error: {exc}", None
     if name == "test_results":

@@ -24,6 +24,7 @@ from .common import (
     instructions,
     read_file as read_file_at_head,
     review_outcome,
+    search_code as search_code_at_head,
     test_results_file,
 )
 
@@ -31,10 +32,23 @@ from .common import (
 @agents.tool(
     annotations=agents.ToolAnnotations(read_only_hint=True, destructive_hint=False)
 )
-def read_file(path: str) -> str:
-    """Read a file of the repository at the PR's head."""
+def read_file(
+    path: str, start_line: int | None = None, end_line: int | None = None
+) -> str:
+    """Read a file of the repository at the PR's head, optionally a line range for large files."""
     try:
-        return read_file_at_head(path)
+        return read_file_at_head(path, start_line, end_line)
+    except Exception as exc:
+        raise agents.ToolError(str(exc)) from exc
+
+
+@agents.tool(
+    annotations=agents.ToolAnnotations(read_only_hint=True, destructive_hint=False)
+)
+def search_code(query: str) -> str:
+    """Search tracked files at the PR's head for a literal string."""
+    try:
+        return search_code_at_head(query)
     except Exception as exc:
         raise agents.ToolError(str(exc)) from exc
 
@@ -53,7 +67,7 @@ def build_agent() -> agents.Agent:
         "model": model,
         "name": "pr-reviewer",
         "instructions": instructions(),
-        "tools": [read_file, test_results],
+        "tools": [read_file, search_code, test_results],
         "output_type": Review,
         "permission_mode": "ask",
     }

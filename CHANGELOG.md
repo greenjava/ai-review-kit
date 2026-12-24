@@ -4,6 +4,20 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-24
+
+### Added
+
+- `read_file` accepts optional `start_line`/`end_line` ranges with line numbers
+  and continuation notes; the default read cap rises to 100000 characters so
+  large files can be reviewed in full chunks.
+- `search_code` tool runs a literal `git grep` at the PR head so the reviewer can
+  verify usages, callers and related error fields across the repository.
+- Stronger review instructions: read changed files completely in chunks, search
+  cross-file usages, check error propagation, partial failures, stale async
+  state, misleading unavailable values, Kubernetes/Rust semantics, and report
+  failing format/lint/build/tests as blocking findings.
+
 ## [0.5.1] - 2026-12-24
 
 ### Fixed

@@ -12,17 +12,25 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 DEFAULT_INSTRUCTIONS = (
-    "You review pull requests. Read each file the diff changes with read_file. "
-    "When the diff changes code or tests, read the test results with test_results. "
-    "Then submit your verdict with submit_review: a short summary and one finding "
-    "per issue, each with a severity (blocking, warning or suggestion), the file "
-    "path, the new-file line number when the issue applies to a changed line, and "
-    "a concise markdown comment naming the function when relevant. Only report "
-    "actionable issues; skip style nitpicks."
+    "You review pull requests like a careful senior engineer. Read each changed file "
+    "at the PR head with read_file; for large files read it fully in chunks using "
+    "start_line/end_line, and use search_code to check usages, callers and related "
+    "errors across the repository. When tests are relevant, read the test results "
+    "with test_results. Check correctness, error propagation, ignored fields or "
+    "errors, partial failures, stale async state, edge cases, resource bounds, "
+    "security and misleading UI values. Submit your verdict with submit_review: a "
+    "short summary and one finding per issue with severity (blocking, warning or "
+    "suggestion), file path, new-file line number when it applies to a changed line, "
+    "and a concise markdown comment naming the function when relevant. Use blocking "
+    "for real bugs, panics, data loss, security issues, wrong or unavailable data "
+    "shown as valid, and failing format/lint/build/tests; report CI failures from "
+    "test_results as blocking findings. Only report actionable issues; skip style "
+    "nitpicks. Request changes whenever you report a blocking finding."
 )
 
 TIMEOUT_SECONDS = int(os.environ.get("REVIEW_TIMEOUT", "900"))
-MAX_TOOL_CHARS = int(os.environ.get("REVIEW_MAX_TOOL_CHARS", "20000"))
+MAX_TOOL_CHARS = int(os.environ.get("REVIEW_MAX_TOOL_CHARS", "100000"))
+MAX_SEARCH_CHARS = int(os.environ.get("REVIEW_MAX_SEARCH_CHARS", "20000"))
 
 Severity = Literal["blocking", "warning", "suggestion"]
 
@@ -93,7 +101,9 @@ def instructions() -> str:
     return text
 
 
-def read_file(path: str) -> str:
+def read_file(
+    path: str, start_line: int | None = None, end_line: int | None = None
+) -> str:
     shown = subprocess.run(
         ["git", "show", f"{os.environ.get('HEAD', 'HEAD')}:{path}"],
         capture_output=True,
@@ -102,9 +112,67 @@ def read_file(path: str) -> str:
     if shown.returncode:
         raise RuntimeError(shown.stderr.strip() or f"cannot read {path}")
     content = shown.stdout
-    if len(content) > MAX_TOOL_CHARS:
-        content = content[:MAX_TOOL_CHARS] + f"\n[truncated at {MAX_TOOL_CHARS} characters]"
-    return content
+    lines = content.splitlines()
+    total = len(lines)
+    if start_line is not None or end_line is not None:
+        start = max(start_line or 1, 1)
+        end = min(end_line or total, total)
+        if start > total:
+            return f"[no lines: {path} has {total} lines]"
+        output: list[str] = []
+        size = 0
+        for number, line in enumerate(lines[start - 1 : end], start=start):
+            rendered = f"{number}: {line}"
+            if output and size + len(rendered) + 1 > MAX_TOOL_CHARS:
+                output.append(
+                    f"[truncated at line {number - 1}; call read_file with start_line={number}]"
+                )
+                return "\n".join(output)
+            output.append(rendered)
+            size += len(rendered) + 1
+        return "\n".join(output)
+    if len(content) <= MAX_TOOL_CHARS:
+        return content
+    output = []
+    size = 0
+    for number, line in enumerate(lines, start=1):
+        if output and size + len(line) + 1 > MAX_TOOL_CHARS:
+            output.append(
+                f"[truncated: showing lines 1-{number - 1} of {total}; "
+                f"call read_file with start_line={number} to continue]"
+            )
+            break
+        output.append(line)
+        size += len(line) + 1
+    return "\n".join(output)
+
+
+def search_code(query: str) -> str:
+    result = subprocess.run(
+        [
+            "git",
+            "grep",
+            "-n",
+            "-I",
+            "-F",
+            "-e",
+            query,
+            os.environ.get("HEAD", "HEAD"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode == 1:
+        return "No matches."
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or "git grep failed")
+    text = result.stdout
+    if len(text) > MAX_SEARCH_CHARS:
+        text = (
+            text[:MAX_SEARCH_CHARS]
+            + f"\n[truncated at {MAX_SEARCH_CHARS} characters]"
+        )
+    return text
 
 
 def format_review(review: Review, exclude_inline: bool = False) -> str:

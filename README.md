@@ -20,8 +20,9 @@ small stub workflows, a backend/model choice and an API key secret.
   severity (`blocking`, `warning`, `suggestion`). Findings tied to a changed
   line are posted as inline review comments with the diff context; the rest
   stay in the summary.
-- The agent can read files at the PR head, read the test output, and submit its
-  verdict; any other tool call and pushes are denied.
+- The agent can read files at the PR head (in line ranges for large files),
+  search the repository at the PR head for usages, read the test output, and
+  submit its verdict; any other tool call and pushes are denied.
 - Tests run in a separate workflow without secrets, and the review runs from the
   default branch via `workflow_run`, so pull requests from forks are reviewed
   without exposing the API key to pull request code.
@@ -42,7 +43,7 @@ small stub workflows, a backend/model choice and an API key secret.
 3. Add `.github/ai-review.md` on the default branch with your review rules
    (optional; see [`examples/minimal/.github/ai-review.md`](examples/minimal/.github/ai-review.md)).
 
-The examples pin the reusable workflows to the `v0.5.1` tag; prefer pinning to
+The examples pin the reusable workflows to the `v0.6.0` tag; prefer pinning to
 a full commit SHA if you need immutability. The review workflow checks out its
 own Python code at the exact workflow commit (`job.workflow_sha`), so no
 version needs to be repeated inside the kit.

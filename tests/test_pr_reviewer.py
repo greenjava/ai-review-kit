@@ -332,6 +332,38 @@ def test_format_review_without_findings() -> None:
     assert "_No findings._" in text
 
 
+def test_read_file_ranges_and_truncation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    init_git_repo(tmp_path)
+    (tmp_path / "lines.txt").write_text("one\ntwo\nthree\n")
+    subprocess.run(["git", "add", "lines.txt"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-qm", "lines"], cwd=tmp_path, check=True)
+
+    assert common.read_file("lines.txt", 2, 3) == "2: two\n3: three"
+    monkeypatch.setattr(common, "MAX_TOOL_CHARS", 10)
+    truncated = common.read_file("lines.txt")
+    assert "one\ntwo" in truncated
+    assert "start_line=3" in truncated
+
+
+def test_search_code_finds_literal_usages(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    init_git_repo(tmp_path)
+    (tmp_path / "lines.txt").write_text("one\ntwo\nthree\n")
+    subprocess.run(["git", "add", "lines.txt"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-qm", "lines"], cwd=tmp_path, check=True)
+
+    result = common.search_code("two")
+
+    assert "lines.txt" in result
+    assert "two" in result
+    assert common.search_code("not-present-anywhere") == "No matches."
+
+
 def test_format_review_can_exclude_inline_findings() -> None:
     review = common.Review(
         verdict="request_changes",
