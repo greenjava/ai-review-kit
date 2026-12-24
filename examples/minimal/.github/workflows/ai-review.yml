@@ -13,5 +13,11 @@ jobs:
       actions: read
       contents: read
       pull-requests: write
-    uses: greenjava/ai-review-kit/.github/workflows/review.yml@v1.0.0
-    secrets: inherit
+    uses: greenjava/ai-review-kit/.github/workflows/review.yml@main
+    with:
+      # Any model ID supported by LiteLLM, e.g. mistral/mistral-5-flash,
+      # openai/<model>, anthropic/<model>, gemini/<model>,
+      # openrouter/<provider>/<model> or ollama/<model>.
+      model: mistral/mistral-5-flash
+    secrets:
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}

@@ -13,7 +13,9 @@ jobs:
       actions: read
       contents: read
       pull-requests: write
-    uses: greenjava/ai-review-kit/.github/workflows/review.yml@v1.0.0
+    uses: greenjava/ai-review-kit/.github/workflows/review.yml@main
     with:
-      model: mistral-5-flash
-    secrets: inherit
+      model: mistral/mistral-5-flash
+      reasoning_effort: high
+    secrets:
+      LLM_API_KEY: ${{ secrets.MISTRAL_API_KEY }}

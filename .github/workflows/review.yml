@@ -4,18 +4,30 @@ on:
   workflow_call:
     inputs:
       model:
-        description: Mistral model ID used by the reviewer.
+        description: >-
+          Model ID supported by LiteLLM, e.g. openai/<model>,
+          anthropic/<model>, mistral/<model>, gemini/<model>,
+          openrouter/<provider>/<model> or ollama/<model>.
+        type: string
+        required: true
+      api_base:
+        description: Optional OpenAI-compatible API base URL.
         type: string
         required: false
-        default: mistral-5-flash
+        default: ''
+      reasoning_effort:
+        description: Optional reasoning effort passed to LiteLLM.
+        type: string
+        required: false
+        default: ''
       instructions_path:
         description: Repository-specific instructions file, read from the default branch.
         type: string
         required: false
         default: .github/ai-review.md
     secrets:
-      MISTRAL_API_KEY:
-        required: true
+      LLM_API_KEY:
+        required: false
 
 permissions:
   actions: read
@@ -40,8 +52,8 @@ jobs:
       - name: Check out the review kit
         uses: actions/checkout@v7
         with:
-          repository: greenjava/ai-review-kit
-          ref: v1.0.0
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: .ai-review-kit
           persist-credentials: false
 
@@ -73,12 +85,14 @@ jobs:
           python-version: '3.12'
 
       - name: Install the reviewer
-        run: pip install "mistralai-agents>=1.2.1,<1.3" pydantic
+        run: pip install litellm pydantic
 
       - name: Review the pull request
         env:
-          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          LLM_MODEL: ${{ inputs.model }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_API_BASE: ${{ inputs.api_base }}
+          LLM_REASONING_EFFORT: ${{ inputs.reasoning_effort }}
           TEST_RESULTS: ${{ runner.temp }}/tests/test-results.txt
-          REVIEW_MODEL: ${{ inputs.model }}
           REVIEW_INSTRUCTIONS: ${{ inputs.instructions_path }}
         run: python .ai-review-kit/reviewer/pr_reviewer.py

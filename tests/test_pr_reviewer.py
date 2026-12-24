@@ -1,100 +1,183 @@
-"""Tests of the PR reviewer with a scripted model (no API key)."""
+"""Tests of the PR reviewer with a scripted completion function (no API key)."""
 
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from mistralai import agents
 
 import reviewer.pr_reviewer as pr_reviewer
 
 
-def review(verdict: str, comment: str) -> agents.testing.ReplyStep:
-    return agents.testing.reply(json.dumps({"verdict": verdict, "comments": [comment]}))
-
-
-def tool(name: str, arguments: dict[str, str]) -> agents.testing.ToolCallStep:
-    return agents.testing.run_typescript(
-        f"return await tools.client.{name}({json.dumps(arguments)});"
+def tool_call(name: str, arguments: dict[str, object], call_id: str = "call_1"):
+    return SimpleNamespace(
+        id=call_id,
+        function=SimpleNamespace(name=name, arguments=json.dumps(arguments)),
     )
 
 
-def in_scratch_folder(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> list[tuple[str, str]]:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("TEST_RESULTS", raising=False)
-    answers = []
-    policy = pr_reviewer.ci_policy
-
-    def recording_policy(
-        ctx: agents.ApprovalCallbackContext, request: agents.ApprovalRequest
-    ) -> agents.AllowApproval | agents.DenyApproval | agents.KeepCallbackOpen:
-        answer = policy(ctx, request)
-        answers.append((request.tool.id, type(answer).__name__))
-        return answer
-
-    monkeypatch.setattr(pr_reviewer, "ci_policy", recording_policy)
-    return answers
-
-
-async def test_read_is_allowed_and_missing_test_results_stop_the_run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    answers = in_scratch_folder(monkeypatch, tmp_path)
-    (tmp_path / "more.py").write_text("original\n")
-    model = agents.testing.ScriptedModel(
-        [
-            tool("read_file", {"path": "more.py"}),
-            tool("test_results", {}),
+def response(*tool_calls, content: str | None = None):
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content=content, tool_calls=list(tool_calls))
+            )
         ]
     )
-    cancelled = []
-    cancel = agents.Session.cancel
 
-    async def record_cancel(session: agents.Session) -> None:
-        cancelled.append(session.id)
-        await cancel(session)
 
-    monkeypatch.setattr(agents.Session, "cancel", record_cancel)
+class ScriptedCompletion:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls: list[dict[str, object]] = []
 
-    result = await pr_reviewer.review_pr(pr_reviewer.reviewer.override(model=model), "diff")
+    def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        if not self.responses:
+            raise AssertionError("unexpected model call")
+        return self.responses.pop(0)
+
+
+def init_git_repo(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, check=True)
+    (tmp_path / "more.py").write_text("original\n")
+    subprocess.run(["git", "add", "more.py"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=tmp_path, check=True)
+
+
+def sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TEST_RESULTS", raising=False)
+    monkeypatch.setenv("LLM_MODEL", "openai/test-model")
+    monkeypatch.setenv("REVIEW_INSTRUCTIONS", str(tmp_path / "missing.md"))
+
+
+def test_read_is_allowed_and_missing_test_results_stop_the_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sandbox(monkeypatch, tmp_path)
+    init_git_repo(tmp_path)
+    completion = ScriptedCompletion(
+        [
+            response(tool_call("read_file", {"path": "more.py"})),
+            response(tool_call("test_results", {}, "call_2")),
+        ]
+    )
+
+    result = pr_reviewer.review_diff("diff", completion_fn=completion)
 
     assert result.startswith("Stopped: ")
     assert result.endswith("No test results: write them to test-results.txt.")
-    assert answers == [
-        ("client.read_file", "AllowApproval"),
-        ("client.test_results", "KeepCallbackOpen"),
+    tool_messages = [
+        message
+        for call in completion.calls
+        for message in call["messages"]
+        if message["role"] == "tool"
     ]
-    assert len(cancelled) == 1
+    assert tool_messages[0]["content"] == "original\n"
 
 
-async def test_with_test_results_the_agent_reads_them_and_returns_a_review(
+def test_with_test_results_submit_review_returns_the_verdict(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    answers = in_scratch_folder(monkeypatch, tmp_path)
+    sandbox(monkeypatch, tmp_path)
     (tmp_path / "test-results.txt").write_text("42 passed in 1.20s\n")
-    model = agents.testing.ScriptedModel(
+    completion = ScriptedCompletion(
         [
-            tool("test_results", {}),
-            review("approve", "All tests pass."),
+            response(tool_call("test_results", {})),
+            response(
+                tool_call(
+                    "submit_review",
+                    {"verdict": "approve", "comments": ["All tests pass."]},
+                    "call_2",
+                )
+            ),
         ]
     )
 
-    result = await pr_reviewer.review_pr(pr_reviewer.reviewer.override(model=model), "diff")
+    result = pr_reviewer.review_diff("diff", completion_fn=completion)
 
     assert result == "Verdict: approve\n- All tests pass."
-    assert answers == [("client.test_results", "AllowApproval")]
+    tool_messages = [
+        message
+        for call in completion.calls
+        for message in call["messages"]
+        if message["role"] == "tool"
+    ]
+    assert tool_messages[0]["content"] == "42 passed in 1.20s\n"
 
 
-async def test_an_answer_that_is_not_a_review_is_a_value() -> None:
-    model = agents.testing.ScriptedModel([agents.testing.reply("Looks good to me!")])
+def test_an_answer_without_tool_call_is_an_invalid_review(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sandbox(monkeypatch, tmp_path)
+    completion = ScriptedCompletion([response(content="Looks good to me!")])
 
-    result = await pr_reviewer.review_pr(pr_reviewer.reviewer.override(model=model), "diff")
+    result = pr_reviewer.review_diff("diff", completion_fn=completion)
 
     assert result.startswith("Invalid review: ")
+
+
+def test_unknown_tools_are_denied_and_the_review_can_continue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sandbox(monkeypatch, tmp_path)
+    completion = ScriptedCompletion(
+        [
+            response(tool_call("push_fix", {"path": "more.py", "content": "x"})),
+            response(
+                tool_call(
+                    "submit_review",
+                    {"verdict": "request_changes", "comments": ["more.py, f: bug."]},
+                    "call_2",
+                )
+            ),
+        ]
+    )
+
+    result = pr_reviewer.review_diff("diff", completion_fn=completion)
+
+    assert result == "Verdict: request_changes\n- more.py, f: bug."
+    tool_messages = [
+        message
+        for call in completion.calls
+        for message in call["messages"]
+        if message["role"] == "tool"
+    ]
+    assert tool_messages[0]["content"].startswith("Denied:")
+
+
+def test_provider_settings_are_passed_to_litellm(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sandbox(monkeypatch, tmp_path)
+    monkeypatch.setenv("LLM_MODEL", "openrouter/vendor/model")
+    monkeypatch.setenv("LLM_API_KEY", "secret")
+    monkeypatch.setenv("LLM_API_BASE", "https://example.invalid/v1")
+    monkeypatch.setenv("LLM_REASONING_EFFORT", "low")
+    completion = ScriptedCompletion(
+        [
+            response(
+                tool_call(
+                    "submit_review",
+                    {"verdict": "approve", "comments": []},
+                )
+            )
+        ]
+    )
+
+    pr_reviewer.review_diff("diff", completion_fn=completion)
+
+    call = completion.calls[0]
+    assert call["model"] == "openrouter/vendor/model"
+    assert call["api_key"] == "secret"
+    assert call["base_url"] == "https://example.invalid/v1"
+    assert call["reasoning_effort"] == "low"
 
 
 def test_repository_instructions_are_appended(
@@ -108,3 +191,15 @@ def test_repository_instructions_are_appended(
 
     assert pr_reviewer.DEFAULT_INSTRUCTIONS in text
     assert "Check tenant isolation." in text
+
+
+def test_missing_model_fails_cleanly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sandbox(monkeypatch, tmp_path)
+    monkeypatch.delenv("LLM_MODEL")
+    completion = ScriptedCompletion([])
+
+    result = pr_reviewer.review_diff("diff", completion_fn=completion)
+
+    assert result == "Failed: LLM_MODEL is not set"
