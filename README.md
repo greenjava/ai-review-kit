@@ -50,6 +50,11 @@ the tests workflow and calls the reusable review workflow. The `workflows` value
 in the review workflow (`["AI review tests"]`) must match the `name` of your
 tests workflow.
 
+GitHub only triggers a `workflow_run` workflow present on the repository's
+default branch. Land the workflows on the default branch before expecting
+reviews on pull requests; when the default branch is different from the target
+branch (for example `dev`), merge the workflow files there first.
+
 ## Backends
 
 ### `litellm` (default)
