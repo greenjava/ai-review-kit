@@ -3,20 +3,28 @@ name: AI review
 on:
   workflow_call:
     inputs:
+      backend:
+        description: >-
+          Reviewer backend: "litellm" (any supported provider) or
+          "mistral-agents" (Mistral Agents SDK, Mistral models only).
+        type: string
+        required: false
+        default: litellm
       model:
         description: >-
-          Model ID supported by LiteLLM, e.g. openai/<model>,
+          Model ID for the chosen backend. LiteLLM: openai/<model>,
           anthropic/<model>, mistral/<model>, gemini/<model>,
-          openrouter/<provider>/<model> or ollama/<model>.
+          openrouter/<provider>/<model>, ollama/<model>. mistral-agents:
+          Mistral model ID such as mistral-5-flash.
         type: string
         required: true
       api_base:
-        description: Optional OpenAI-compatible API base URL.
+        description: Optional OpenAI-compatible API base URL (LiteLLM backend).
         type: string
         required: false
         default: ''
       reasoning_effort:
-        description: Optional reasoning effort passed to LiteLLM.
+        description: Optional reasoning effort passed to the backend.
         type: string
         required: false
         default: ''
@@ -84,15 +92,25 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install the reviewer
-        run: pip install litellm pydantic
+      - name: Install the reviewer backend
+        env:
+          REVIEW_BACKEND: ${{ inputs.backend }}
+        run: |
+          set -euo pipefail
+          case "$REVIEW_BACKEND" in
+            litellm) pip install litellm pydantic ;;
+            mistral-agents) pip install "mistralai-agents>=1.2.1,<1.3" pydantic ;;
+            *) echo "Unknown backend: $REVIEW_BACKEND" >&2; exit 1 ;;
+          esac
 
       - name: Review the pull request
         env:
+          REVIEW_BACKEND: ${{ inputs.backend }}
           LLM_MODEL: ${{ inputs.model }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_API_BASE: ${{ inputs.api_base }}
           LLM_REASONING_EFFORT: ${{ inputs.reasoning_effort }}
           TEST_RESULTS: ${{ runner.temp }}/tests/test-results.txt
           REVIEW_INSTRUCTIONS: ${{ inputs.instructions_path }}
-        run: python .ai-review-kit/reviewer/pr_reviewer.py
+        run: PYTHONPATH="$GITHUB_WORKSPACE/.ai-review-kit" python -m ai_review_kit.pr_reviewer

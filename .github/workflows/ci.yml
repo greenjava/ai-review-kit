@@ -19,7 +19,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install test dependencies
-        run: pip install litellm pydantic pytest
+        run: pip install litellm "mistralai-agents>=1.2.1,<1.3" pydantic pytest
 
       - name: Run scripted tests
         run: pytest

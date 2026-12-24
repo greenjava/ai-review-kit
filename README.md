@@ -1,12 +1,17 @@
 # ai-review-kit
 
-Reusable AI pull request reviewer for GitHub with a provider-agnostic model
-layer based on [LiteLLM](https://docs.litellm.ai/). Any provider and model
-LiteLLM supports can be used, such as OpenAI, Anthropic, Mistral, Google Gemini,
-DeepSeek, OpenRouter or Ollama.
+Reusable AI pull request reviewer for GitHub with pluggable backends:
+
+- **`litellm`** (default): provider-agnostic model layer based on
+  [LiteLLM](https://docs.litellm.ai/). Any provider and model LiteLLM supports
+  can be used, such as OpenAI, Anthropic, Mistral, Google Gemini, DeepSeek,
+  OpenRouter or Ollama.
+- **`mistral-agents`**: optional backend for Mistral models using the
+  [Mistral Agents SDK](https://docs.mistral.ai/studio/agents/), with its native
+  harness, tool approval policy, structured output and session handling.
 
 Packaged as two reusable workflows so any repository can enable it with two
-small stub workflows, a model ID and an API key secret.
+small stub workflows, a backend/model choice and an API key secret.
 
 ## Features
 
@@ -17,8 +22,8 @@ small stub workflows, a model ID and an API key secret.
 - Tests run in a separate workflow without secrets, and the review runs from the
   default branch via `workflow_run`, so pull requests from forks are reviewed
   without exposing the API key to pull request code.
-- Provider and model are chosen per repository through workflow inputs; the
-  kit defaults to no provider.
+- Backend, provider and model are chosen per repository through workflow inputs;
+  the kit defaults to no provider.
 - Repository-specific review rules in `.github/ai-review.md` on the default
   branch.
 
@@ -29,7 +34,8 @@ small stub workflows, a model ID and an API key secret.
 2. Copy the two workflows from
    [`examples/minimal/.github/workflows/`](examples/minimal/.github/workflows/)
    into `.github/workflows/`, set `model` and the secret mapping, and adjust
-   `test_command` and toolchain versions.
+   `test_command` and toolchain versions. For Mistral with the Agents SDK, see
+   [`examples/atrium/.github/workflows/`](examples/atrium/.github/workflows/).
 3. Add `.github/ai-review.md` on the default branch with your review rules
    (optional; see [`examples/minimal/.github/ai-review.md`](examples/minimal/.github/ai-review.md)).
 
@@ -44,35 +50,58 @@ the tests workflow and calls the reusable review workflow. The `workflows` value
 in the review workflow (`["AI review tests"]`) must match the `name` of your
 tests workflow.
 
-## Provider and model configuration
+## Backends
+
+### `litellm` (default)
 
 The `model` input is a LiteLLM model ID. Examples:
 
 | Provider | Model ID pattern | Key / endpoint |
 |---|---|---|
-| Mistral | `mistral/<model>` | `LLM_API_KEY` |
-| OpenAI | `openai/<model>` | `LLM_API_KEY` |
 | Anthropic | `anthropic/<model>` | `LLM_API_KEY` |
 | Google Gemini | `gemini/<model>` | `LLM_API_KEY` |
-| OpenRouter | `openrouter/<provider>/<model>` | `LLM_API_KEY` |
+| Mistral | `mistral/<model>` | `LLM_API_KEY` |
 | Ollama | `ollama/<model>` | `LLM_API_BASE`, no key |
+| OpenAI | `openai/<model>` | `LLM_API_KEY` |
+| OpenRouter | `openrouter/<provider>/<model>` | `LLM_API_KEY` |
 | Any OpenAI-compatible endpoint | `openai/<model>` | `LLM_API_KEY` and `LLM_API_BASE` |
-
-Map your provider-specific secret name in the caller workflow:
 
 ```yaml
 with:
-  model: mistral/mistral-5-flash
+  backend: litellm
+  model: openai/<model>
   reasoning_effort: high   # optional, provider-dependent
+secrets:
+  LLM_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+```
+
+For providers requiring cloud credentials or additional parameters (Bedrock,
+Vertex, Azure, ...), route through an OpenAI-compatible gateway using `api_base`
+or extend the workflow environment.
+
+### `mistral-agents`
+
+Uses the Mistral Agents SDK: native harness with automatic retries, tool
+approval policy, typed `output_type` structured output, session lifecycle with
+timeouts and cancellation, and scripted-model testing. Models are Mistral model
+IDs (no provider prefix) and the key is read from `MISTRAL_API_KEY` (mapped from
+`LLM_API_KEY` by the workflow).
+
+```yaml
+with:
+  backend: mistral-agents
+  model: mistral-5-flash
+  reasoning_effort: high   # optional
 secrets:
   LLM_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
 ```
 
-For providers requiring cloud credentials or additional parameters (Bedrock,
-Vertex, Azure, ...), add the required environment variables to the workflow or
-route through an OpenAI-compatible gateway using `api_base`.
+The SDK is a public preview and pinned to `mistralai-agents>=1.2.1,<1.3` in the
+workflow.
 
-### `tests.yml`
+### Workflow inputs
+
+#### `tests.yml`
 
 | Input | Required | Default | Description |
 |---|---|---|---|
@@ -83,13 +112,14 @@ route through an OpenAI-compatible gateway using `api_base`.
 | `node_version` | no | `''` | Install Node.js via `actions/setup-node` when set. |
 | `python_version` | no | `''` | Install Python via `actions/setup-python` when set. |
 
-### `review.yml`
+#### `review.yml`
 
 | Input | Required | Default | Description |
 |---|---|---|---|
-| `model` | yes | — | LiteLLM model ID. |
-| `api_base` | no | `''` | Optional OpenAI-compatible API base URL. |
-| `reasoning_effort` | no | `''` | Optional reasoning effort passed to LiteLLM. |
+| `backend` | no | `litellm` | `litellm` or `mistral-agents`. |
+| `model` | yes | — | Model ID for the chosen backend. |
+| `api_base` | no | `''` | Optional OpenAI-compatible API base URL (LiteLLM backend). |
+| `reasoning_effort` | no | `''` | Optional reasoning effort passed to the backend. |
 | `instructions_path` | no | `.github/ai-review.md` | Instructions file read from the default branch. |
 
 Secret: `LLM_API_KEY` (optional for providers without API key, such as local
@@ -122,11 +152,11 @@ diff size and how many files the reviewer reads.
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-pip install litellm pydantic pytest
+pip install litellm "mistralai-agents>=1.2.1,<1.3" pydantic pytest
 pytest
 ```
 
-Tests use a scripted completion function and need no API key.
+Tests use scripted models for both backends and need no API key.
 
 ## Roadmap
 

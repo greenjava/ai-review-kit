@@ -1,4 +1,4 @@
-"""Tests of the PR reviewer with a scripted completion function (no API key)."""
+"""Tests of the PR reviewer with scripted models (no API key)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mistralai import agents
 
-import reviewer.pr_reviewer as pr_reviewer
+import ai_review_kit.common as common
+import ai_review_kit.litellm_backend as litellm_backend
+import ai_review_kit.mistral_agents_backend as mistral_agents_backend
+import ai_review_kit.pr_reviewer as pr_reviewer
 
 
 def tool_call(name: str, arguments: dict[str, object], call_id: str = "call_1"):
@@ -43,7 +47,9 @@ class ScriptedCompletion:
 
 def init_git_repo(tmp_path: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"], cwd=tmp_path, check=True
+    )
     subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, check=True)
     (tmp_path / "more.py").write_text("original\n")
     subprocess.run(["git", "add", "more.py"], cwd=tmp_path, check=True)
@@ -57,7 +63,10 @@ def sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("REVIEW_INSTRUCTIONS", str(tmp_path / "missing.md"))
 
 
-def test_read_is_allowed_and_missing_test_results_stop_the_run(
+# --- LiteLLM backend -------------------------------------------------------
+
+
+def test_litellm_read_is_allowed_and_missing_test_results_stop_the_run(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     sandbox(monkeypatch, tmp_path)
@@ -69,7 +78,7 @@ def test_read_is_allowed_and_missing_test_results_stop_the_run(
         ]
     )
 
-    result = pr_reviewer.review_diff("diff", completion_fn=completion)
+    result = litellm_backend.review_diff("diff", completion_fn=completion)
 
     assert result.startswith("Stopped: ")
     assert result.endswith("No test results: write them to test-results.txt.")
@@ -82,7 +91,7 @@ def test_read_is_allowed_and_missing_test_results_stop_the_run(
     assert tool_messages[0]["content"] == "original\n"
 
 
-def test_with_test_results_submit_review_returns_the_verdict(
+def test_litellm_with_test_results_submit_review_returns_the_verdict(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     sandbox(monkeypatch, tmp_path)
@@ -100,7 +109,7 @@ def test_with_test_results_submit_review_returns_the_verdict(
         ]
     )
 
-    result = pr_reviewer.review_diff("diff", completion_fn=completion)
+    result = litellm_backend.review_diff("diff", completion_fn=completion)
 
     assert result == "Verdict: approve\n- All tests pass."
     tool_messages = [
@@ -112,18 +121,18 @@ def test_with_test_results_submit_review_returns_the_verdict(
     assert tool_messages[0]["content"] == "42 passed in 1.20s\n"
 
 
-def test_an_answer_without_tool_call_is_an_invalid_review(
+def test_litellm_answer_without_tool_call_is_an_invalid_review(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     sandbox(monkeypatch, tmp_path)
     completion = ScriptedCompletion([response(content="Looks good to me!")])
 
-    result = pr_reviewer.review_diff("diff", completion_fn=completion)
+    result = litellm_backend.review_diff("diff", completion_fn=completion)
 
     assert result.startswith("Invalid review: ")
 
 
-def test_unknown_tools_are_denied_and_the_review_can_continue(
+def test_litellm_unknown_tools_are_denied_and_the_review_can_continue(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     sandbox(monkeypatch, tmp_path)
@@ -140,7 +149,7 @@ def test_unknown_tools_are_denied_and_the_review_can_continue(
         ]
     )
 
-    result = pr_reviewer.review_diff("diff", completion_fn=completion)
+    result = litellm_backend.review_diff("diff", completion_fn=completion)
 
     assert result == "Verdict: request_changes\n- more.py, f: bug."
     tool_messages = [
@@ -152,7 +161,7 @@ def test_unknown_tools_are_denied_and_the_review_can_continue(
     assert tool_messages[0]["content"].startswith("Denied:")
 
 
-def test_provider_settings_are_passed_to_litellm(
+def test_litellm_provider_settings_are_passed_through(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     sandbox(monkeypatch, tmp_path)
@@ -171,13 +180,93 @@ def test_provider_settings_are_passed_to_litellm(
         ]
     )
 
-    pr_reviewer.review_diff("diff", completion_fn=completion)
+    litellm_backend.review_diff("diff", completion_fn=completion)
 
     call = completion.calls[0]
     assert call["model"] == "openrouter/vendor/model"
     assert call["api_key"] == "secret"
     assert call["base_url"] == "https://example.invalid/v1"
     assert call["reasoning_effort"] == "low"
+
+
+def test_litellm_missing_model_fails_cleanly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sandbox(monkeypatch, tmp_path)
+    monkeypatch.delenv("LLM_MODEL")
+    completion = ScriptedCompletion([])
+
+    result = litellm_backend.review_diff("diff", completion_fn=completion)
+
+    assert result == "Failed: LLM_MODEL is not set"
+
+
+# --- Mistral Agents SDK backend -------------------------------------------
+
+
+def sdk_tool(name: str, arguments: dict[str, str]) -> agents.testing.ToolCallStep:
+    return agents.testing.run_typescript(
+        f"return await tools.client.{name}({json.dumps(arguments)});"
+    )
+
+
+def sdk_review(verdict: str, comment: str) -> agents.testing.ReplyStep:
+    return agents.testing.reply(json.dumps({"verdict": verdict, "comments": [comment]}))
+
+
+def sdk_sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TEST_RESULTS", raising=False)
+    monkeypatch.setenv("LLM_MODEL", "mistral-5-flash")
+    monkeypatch.setenv("REVIEW_INSTRUCTIONS", str(tmp_path / "missing.md"))
+
+
+def test_mistral_agents_without_test_results_stops_the_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sdk_sandbox(monkeypatch, tmp_path)
+    model = agents.testing.ScriptedModel([sdk_tool("test_results", {})])
+    agent = mistral_agents_backend.build_agent().override(model=model)
+
+    result = mistral_agents_backend.review_diff("diff", agent=agent)
+
+    assert result.startswith("Stopped: ")
+    assert result.endswith("No test results: write them to test-results.txt.")
+    model.assert_consumed()
+
+
+def test_mistral_agents_with_test_results_returns_a_typed_review(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sdk_sandbox(monkeypatch, tmp_path)
+    (tmp_path / "test-results.txt").write_text("42 passed in 1.20s\n")
+    model = agents.testing.ScriptedModel(
+        [
+            sdk_tool("test_results", {}),
+            sdk_review("approve", "All tests pass."),
+        ]
+    )
+    agent = mistral_agents_backend.build_agent().override(model=model)
+
+    result = mistral_agents_backend.review_diff("diff", agent=agent)
+
+    assert result == "Verdict: approve\n- All tests pass."
+    model.assert_consumed()
+
+
+def test_mistral_agents_invalid_answer_is_a_value(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sdk_sandbox(monkeypatch, tmp_path)
+    model = agents.testing.ScriptedModel([agents.testing.reply("Looks good to me!")])
+    agent = mistral_agents_backend.build_agent().override(model=model)
+
+    result = mistral_agents_backend.review_diff("diff", agent=agent)
+
+    assert result.startswith("Invalid review: ")
+
+
+# --- Shared behavior and backend dispatch ----------------------------------
 
 
 def test_repository_instructions_are_appended(
@@ -187,19 +276,15 @@ def test_repository_instructions_are_appended(
     path.write_text("Check tenant isolation.")
     monkeypatch.setenv("REVIEW_INSTRUCTIONS", str(path))
 
-    text = pr_reviewer.instructions()
+    text = common.instructions()
 
-    assert pr_reviewer.DEFAULT_INSTRUCTIONS in text
+    assert common.DEFAULT_INSTRUCTIONS in text
     assert "Check tenant isolation." in text
 
 
-def test_missing_model_fails_cleanly(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    sandbox(monkeypatch, tmp_path)
-    monkeypatch.delenv("LLM_MODEL")
-    completion = ScriptedCompletion([])
+def test_unknown_backend_fails_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REVIEW_BACKEND", "unknown")
 
-    result = pr_reviewer.review_diff("diff", completion_fn=completion)
+    result = pr_reviewer.review_diff("diff")
 
-    assert result == "Failed: LLM_MODEL is not set"
+    assert result.startswith("Failed: unknown REVIEW_BACKEND")

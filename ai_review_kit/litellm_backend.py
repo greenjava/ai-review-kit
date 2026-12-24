@@ -1,42 +1,33 @@
-"""Provider-agnostic AI pull request reviewer.
+"""Provider-agnostic backend using LiteLLM.
 
-The review runs as one bounded tool-calling loop over BASE...HEAD. The model may
-read files at the PR head, read the test output artifact, and submit a typed
-verdict. It never pushes and never approves. Any model/provider supported by
-LiteLLM can be used (OpenAI, Anthropic, Mistral, Gemini, DeepSeek, OpenRouter,
-Ollama, ...), selected through LLM_MODEL and the optional LLM_API_KEY,
-LLM_API_BASE and LLM_REASONING_EFFORT environment variables.
+Any model/provider supported by LiteLLM can be used (OpenAI, Anthropic,
+Mistral, Gemini, DeepSeek, OpenRouter, Ollama, ...), selected through
+LLM_MODEL and the optional LLM_API_KEY, LLM_API_BASE and LLM_REASONING_EFFORT
+environment variables.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import subprocess
 import time
-from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import litellm
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
-DEFAULT_INSTRUCTIONS = (
-    "You review pull requests. Read each file the diff changes with read_file. "
-    "When the diff changes code or tests, read the test results with test_results. "
-    "Then submit your verdict with submit_review, with one comment per finding "
-    "that names the file and the function."
+from .common import (
+    MAX_TOOL_CHARS,
+    TIMEOUT_SECONDS,
+    Review,
+    format_review,
+    instructions,
+    read_file as read_file_at_head,
+    test_results_file,
 )
 
 MAX_STEPS = int(os.environ.get("REVIEW_MAX_STEPS", "12"))
-TIMEOUT_SECONDS = int(os.environ.get("REVIEW_TIMEOUT", "900"))
 STEP_TIMEOUT_SECONDS = int(os.environ.get("REVIEW_STEP_TIMEOUT", "120"))
-MAX_TOOL_CHARS = int(os.environ.get("REVIEW_MAX_TOOL_CHARS", "20000"))
-
-
-class Review(BaseModel):
-    verdict: Literal["approve", "request_changes"]
-    comments: list[str]
-
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -86,44 +77,6 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
-def git(*args: str) -> str:
-    return subprocess.run(
-        ["git", *args], capture_output=True, text=True, check=True
-    ).stdout
-
-
-def test_results_file() -> Path:
-    return Path(os.environ.get("TEST_RESULTS", "test-results.txt"))
-
-
-def instructions() -> str:
-    text = DEFAULT_INSTRUCTIONS
-    path = Path(os.environ.get("REVIEW_INSTRUCTIONS", ".github/ai-review.md"))
-    if path.is_file():
-        text += "\n\nRepository-specific instructions:\n\n" + path.read_text()
-    return text
-
-
-def read_file(path: str) -> str:
-    shown = subprocess.run(
-        ["git", "show", f"{os.environ.get('HEAD', 'HEAD')}:{path}"],
-        capture_output=True,
-        text=True,
-    )
-    if shown.returncode:
-        raise RuntimeError(shown.stderr.strip() or f"cannot read {path}")
-    content = shown.stdout
-    if len(content) > MAX_TOOL_CHARS:
-        content = content[:MAX_TOOL_CHARS] + f"\n[truncated at {MAX_TOOL_CHARS} characters]"
-    return content
-
-
-def format_review(review: Review) -> str:
-    return "\n".join(
-        [f"Verdict: {review.verdict}", *(f"- {comment}" for comment in review.comments)]
-    )
-
-
 def _execute_tool(name: str, arguments: dict[str, Any]) -> tuple[str, str | None]:
     """Return (tool output, early stop message)."""
     if name == "read_file":
@@ -131,7 +84,7 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> tuple[str, str | None
         if not isinstance(path, str) or not path:
             return "Error: read_file requires a string path.", None
         try:
-            return read_file(path), None
+            return read_file_at_head(path), None
         except Exception as exc:
             return f"Error: {exc}", None
     if name == "test_results":
@@ -183,9 +136,7 @@ def _completion_kwargs(messages: list[dict[str, Any]]) -> dict[str, Any]:
     return kwargs
 
 
-def review_diff(
-    diff: str, completion_fn: Any = litellm.completion
-) -> str:
+def review_diff(diff: str, completion_fn: Any = litellm.completion) -> str:
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": instructions()},
         {
@@ -238,22 +189,4 @@ def review_diff(
     return "Stopped: the review ended without a final verdict."
 
 
-def post(body: str) -> None:
-    number = os.environ.get("PR_NUMBER")
-    if not number:
-        print(body)
-        return
-    subprocess.run(
-        ["gh", "pr", "review", number, "--comment", "--body", body], check=True
-    )
-
-
-def main() -> None:
-    base = os.environ.get("BASE", "origin/main")
-    head = os.environ.get("HEAD", "HEAD")
-    diff = git("diff", f"{base}...{head}")
-    post(review_diff(diff))
-
-
-if __name__ == "__main__":
-    main()
+__all__ = ["MAX_TOOL_CHARS", "TOOLS", "review_diff"]

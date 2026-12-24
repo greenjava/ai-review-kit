@@ -15,7 +15,8 @@ jobs:
       pull-requests: write
     uses: greenjava/ai-review-kit/.github/workflows/review.yml@main
     with:
-      model: mistral/mistral-5-flash
+      backend: mistral-agents
+      model: mistral-5-flash
       reasoning_effort: high
     secrets:
       LLM_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
