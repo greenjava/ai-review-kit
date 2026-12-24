@@ -18,5 +18,8 @@ jobs:
       backend: mistral-agents
       model: mistral-5-flash
       reasoning_effort: high
+      allowed_authors: greenjava
+      allowed_associations: OWNER,MEMBER,COLLABORATOR
+      opt_in_label: ai-review
     secrets:
       LLM_API_KEY: ${{ secrets.MISTRAL_API_KEY }}

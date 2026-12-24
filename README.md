@@ -121,9 +121,42 @@ workflow.
 | `api_base` | no | `''` | Optional OpenAI-compatible API base URL (LiteLLM backend). |
 | `reasoning_effort` | no | `''` | Optional reasoning effort passed to the backend. |
 | `instructions_path` | no | `.github/ai-review.md` | Instructions file read from the default branch. |
+| `allowed_authors` | no | `''` | Comma-separated GitHub logins always allowed to trigger a review. |
+| `allowed_associations` | no | `OWNER,MEMBER,COLLABORATOR` | Comma-separated `authorAssociation` values allowed automatically. |
+| `opt_in_label` | no | `ai-review` | Label that authorizes a review when present. |
 
 Secret: `LLM_API_KEY` (optional for providers without API key, such as local
 Ollama).
+
+## Who can trigger a review
+
+On public repositories, automatic reviews are constrained before any model call
+or secret is used:
+
+- The pull request author association is in `allowed_associations`
+  (`OWNER,MEMBER,COLLABORATOR` by default).
+- Or the author login is in `allowed_authors`.
+- Or the pull request has the `opt_in_label` label (default `ai-review`). Only
+  users with triage/write permission can add labels, so this is an explicit
+  maintainer opt-in for a contributor pull request. Adding the label triggers
+  the tests workflow (`labeled` event) and then the review; removing the label
+  revokes automatic reviews on later pushes.
+
+If none of these match, the review job validates the artifact, logs a message
+in the job log and step summary, and skips the reviewer installation and model
+call. The API key is never passed to the skipped step.
+
+Customize in the caller workflow:
+
+```yaml
+with:
+  model: openai/<model>
+  allowed_authors: alice,greenjava
+  allowed_associations: OWNER,MEMBER,COLLABORATOR
+  opt_in_label: ai-review
+secrets:
+  LLM_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+```
 
 ## Security model
 

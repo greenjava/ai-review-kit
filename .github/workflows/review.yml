@@ -33,6 +33,21 @@ on:
         type: string
         required: false
         default: .github/ai-review.md
+      allowed_authors:
+        description: Comma-separated GitHub logins always allowed to trigger a review.
+        type: string
+        required: false
+        default: ''
+      allowed_associations:
+        description: Comma-separated pull request authorAssociation values allowed automatically.
+        type: string
+        required: false
+        default: 'OWNER,MEMBER,COLLABORATOR'
+      opt_in_label:
+        description: Label that authorizes a review when present (maintainers can add it).
+        type: string
+        required: false
+        default: ai-review
     secrets:
       LLM_API_KEY:
         required: false
@@ -57,14 +72,6 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
 
-      - name: Check out the review kit
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ai-review-kit
-          persist-credentials: false
-
       - name: Download test results
         uses: actions/download-artifact@v8
         with:
@@ -73,26 +80,69 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
 
-      - name: Validate artifact and resolve the pull request
+      - name: Validate artifact and authorize the review
+        id: authorize
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD: ${{ github.event.workflow_run.head_sha }}
+          ALLOWED_AUTHORS: ${{ inputs.allowed_authors }}
+          ALLOWED_ASSOCIATIONS: ${{ inputs.allowed_associations }}
+          OPT_IN_LABEL: ${{ inputs.opt_in_label }}
         run: |
           set -euo pipefail
           number=$(head -c 20 "$RUNNER_TEMP/tests/pr-number")
           [[ "$number" =~ ^[0-9]+$ ]] || { echo "The artifact's PR number is not a number."; exit 1; }
-          read -r pr_head base < <(gh pr view "$number" --json headRefOid,baseRefOid --jq '.headRefOid + " " + .baseRefOid')
+          pr_json=$(gh pr view "$number" --json headRefOid,baseRefOid,author,authorAssociation,labels)
+          pr_head=$(jq -r '.headRefOid' <<<"$pr_json")
+          base=$(jq -r '.baseRefOid' <<<"$pr_json")
+          author=$(jq -r '.author.login' <<<"$pr_json")
+          association=$(jq -r '.authorAssociation' <<<"$pr_json")
+          labels=$(jq -r '[.labels[].name] | join(",")' <<<"$pr_json")
           [ "$pr_head" = "$HEAD" ] || { echo "PR $number's head is not the tested commit: a newer push gets its own run."; exit 1; }
           git fetch --no-tags origin "refs/pull/$number/head"
           git cat-file -e "$HEAD^{commit}" || { echo "The tested commit is gone: a newer push gets its own run."; exit 1; }
           echo "PR_NUMBER=$number" >> "$GITHUB_ENV"
           echo "BASE=$base" >> "$GITHUB_ENV"
 
+          contains() {
+            local needle="${1,,}" list="${2,,}" item
+            [ -n "$list" ] || return 1
+            IFS=',' read -ra items <<< "$list"
+            for item in "${items[@]}"; do
+              item="${item// /}"
+              [ "$item" = "$needle" ] && return 0
+            done
+            return 1
+          }
+          authorized=false
+          if contains "$author" "$ALLOWED_AUTHORS" || contains "$association" "$ALLOWED_ASSOCIATIONS"; then
+            authorized=true
+          elif [ -n "$OPT_IN_LABEL" ] && contains "$OPT_IN_LABEL" "$labels"; then
+            authorized=true
+          fi
+          echo "authorized=$authorized" >> "$GITHUB_OUTPUT"
+          if [ "$authorized" != "true" ]; then
+            message="Review not authorized for @$author ($association). Add the '$OPT_IN_LABEL' label or ask a maintainer."
+            echo "$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check out the review kit
+        if: steps.authorize.outputs.authorized == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ai-review-kit
+          persist-credentials: false
+
       - uses: actions/setup-python@v7
+        if: steps.authorize.outputs.authorized == 'true'
         with:
           python-version: '3.12'
 
       - name: Install the reviewer backend
+        if: steps.authorize.outputs.authorized == 'true'
         env:
           REVIEW_BACKEND: ${{ inputs.backend }}
         run: |
@@ -104,6 +154,7 @@ jobs:
           esac
 
       - name: Review the pull request
+        if: steps.authorize.outputs.authorized == 'true'
         env:
           REVIEW_BACKEND: ${{ inputs.backend }}
           LLM_MODEL: ${{ inputs.model }}
