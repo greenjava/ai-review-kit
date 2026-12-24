@@ -1,0 +1,46 @@
+# Changelog
+
+All notable changes to `ai-review-kit` are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [0.2.0] - 2026-12-24
+
+Initial public release.
+
+### Added
+
+- Two reusable GitHub workflows:
+  - `tests.yml` runs repository tests on `pull_request` without secrets and
+    uploads the test output artifact.
+  - `review.yml` reviews pull requests from the default branch via
+    `workflow_run`, validates the artifact PR number and tested head SHA, and
+    posts a review comment.
+- Provider-agnostic `litellm` backend supporting any LiteLLM model/provider
+  (`openai/<model>`, `anthropic/<model>`, `mistral/<model>`, `gemini/<model>`,
+  `openrouter/<provider>/<model>`, `ollama/<model>`, OpenAI-compatible
+  endpoints via `api_base`).
+- Optional `mistral-agents` backend using the Mistral Agents SDK: native harness,
+  tool approval policy, typed structured output, session timeout and
+  cancellation, configurable reasoning effort.
+- Repository-specific review instructions read from `.github/ai-review.md` on
+  the default branch.
+- Authorization gate before any model call or secret use:
+  - `allowed_associations` defaults to `OWNER,MEMBER,COLLABORATOR`;
+  - `allowed_authors` lists extra logins;
+  - `opt_in_label` (default `ai-review`) allows maintainers to opt in a
+    contributor pull request.
+- Scripted tests for both backends (no API key required) and examples for a
+  minimal repository and Atrium.
+
+### Security
+
+- Pull request code never runs with secrets; tests and review run in separate
+  workflows.
+- Least-privilege permissions: `contents: read` for tests; `actions: read`,
+  `contents: read`, `pull-requests: write` for review.
+- Reviewer tools are read-only (`read_file` at PR head, `test_results` when the
+  artifact exists); unknown tools are denied; reviews are posted as comments,
+  never approvals.
+- API keys are only passed to the authorized review step; unauthorized reviews
+  skip dependency installation and model calls.
