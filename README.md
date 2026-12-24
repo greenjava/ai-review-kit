@@ -39,10 +39,10 @@ small stub workflows, a backend/model choice and an API key secret.
 3. Add `.github/ai-review.md` on the default branch with your review rules
    (optional; see [`examples/minimal/.github/ai-review.md`](examples/minimal/.github/ai-review.md)).
 
-The examples reference the kit at `@main` while it is being validated; pin the
-reusable workflows to a tag or full commit SHA for production use. The review
-workflow checks out its own Python code at the exact workflow commit
-(`job.workflow_sha`), so no version needs to be repeated inside the kit.
+The examples pin the reusable workflows to the `v0.2.0` tag; prefer pinning to
+a full commit SHA if you need immutability. The review workflow checks out its
+own Python code at the exact workflow commit (`job.workflow_sha`), so no
+version needs to be repeated inside the kit.
 
 The tests workflow triggers on pull requests and runs your test command with no
 secrets, uploading `test-results`. The review workflow triggers on completion of
