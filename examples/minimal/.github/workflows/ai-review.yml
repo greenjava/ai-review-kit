@@ -1,0 +1,17 @@
+name: AI review
+
+on:
+  workflow_run:
+    workflows: ["AI review tests"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  review:
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    uses: greenjava/ai-review-kit/.github/workflows/review.yml@v1.0.0
+    secrets: inherit

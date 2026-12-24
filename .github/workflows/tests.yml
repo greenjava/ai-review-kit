@@ -1,0 +1,86 @@
+name: AI review tests
+
+on:
+  workflow_call:
+    inputs:
+      test_command:
+        description: Shell command that runs the tests and prints their output.
+        type: string
+        required: true
+      setup_command:
+        description: Optional shell command run before the tests, in the working directory.
+        type: string
+        required: false
+        default: ''
+      working_directory:
+        description: Directory the commands run in.
+        type: string
+        required: false
+        default: '.'
+      go_version:
+        description: Optional Go version to install.
+        type: string
+        required: false
+        default: ''
+      node_version:
+        description: Optional Node.js version to install.
+        type: string
+        required: false
+        default: ''
+      python_version:
+        description: Optional Python version to install.
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        if: inputs.go_version != ''
+        with:
+          go-version: ${{ inputs.go_version }}
+          cache: true
+
+      - uses: actions/setup-node@v7
+        if: inputs.node_version != ''
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - uses: actions/setup-python@v7
+        if: inputs.python_version != ''
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Run tests
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SETUP_COMMAND: ${{ inputs.setup_command }}
+          TEST_COMMAND: ${{ inputs.test_command }}
+          WORKING_DIRECTORY: ${{ inputs.working_directory }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          echo "$PR_NUMBER" > "$RUNNER_TEMP/out/pr-number"
+          cd "$WORKING_DIRECTORY"
+          {
+            if [ -n "$SETUP_COMMAND" ]; then
+              bash -euo pipefail -c "$SETUP_COMMAND"
+            fi
+            bash -euo pipefail -c "$TEST_COMMAND"
+          } > "$RUNNER_TEMP/out/test-results.txt" 2>&1 || true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: ${{ runner.temp }}/out
+          retention-days: 3
