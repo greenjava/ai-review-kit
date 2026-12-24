@@ -40,7 +40,7 @@ small stub workflows, a backend/model choice and an API key secret.
 3. Add `.github/ai-review.md` on the default branch with your review rules
    (optional; see [`examples/minimal/.github/ai-review.md`](examples/minimal/.github/ai-review.md)).
 
-The examples pin the reusable workflows to the `v0.3.0` tag; prefer pinning to
+The examples pin the reusable workflows to the `v0.4.0` tag; prefer pinning to
 a full commit SHA if you need immutability. The review workflow checks out its
 own Python code at the exact workflow commit (`job.workflow_sha`), so no
 version needs to be repeated inside the kit.
@@ -130,6 +130,7 @@ workflow.
 | `allowed_authors` | no | `''` | Comma-separated GitHub logins always allowed to trigger a review. |
 | `allowed_associations` | no | `OWNER,MEMBER,COLLABORATOR` | Comma-separated `authorAssociation` values allowed automatically. |
 | `opt_in_label` | no | `ai-review` | Label that authorizes a review when present. |
+| `block_on` | no | `blocking` | Merge-gate threshold: `blocking`, `request_changes` or `never`. |
 
 Secret: `LLM_API_KEY` (optional for providers without API key, such as local
 Ollama).
@@ -163,6 +164,36 @@ with:
 secrets:
   LLM_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
+
+## Blocking pull requests
+
+Findings are reported with a severity:
+
+- `blocking`: critical/high issue that should prevent merging;
+- `warning`: issue to fix, not blocking by default;
+- `suggestion`: optional improvement.
+
+The review job posts its comment, then fails the check when the configured
+threshold is reached (`block_on`, default `blocking`). To turn that failed check
+into an actual merge block, require the review check in the repository's branch
+protection or ruleset for the target branch (for example `dev`):
+
+1. Settings → Rules → Rulesets (or Branches) on the target branch;
+2. enable "Require status checks to pass";
+3. add the AI review check reported by the reusable workflow (`review / review`
+   with the example caller workflow job id `review`).
+
+Modes:
+
+| `block_on` | Fails the check when |
+|---|---|
+| `blocking` (default) | at least one finding has `severity: blocking` |
+| `request_changes` | verdict is `request_changes`, regardless of severity |
+| `never` | never (advisory only, the job always succeeds) |
+
+The check failure blocks merge until a new push gets a passing review, unless a
+maintainer bypasses the rule. The job posts a comment and never submits a GitHub
+approval, so the built-in token restriction on approvals does not apply.
 
 ## Security model
 

@@ -4,6 +4,17 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-24
+
+### Added
+
+- Merge-gate threshold input `block_on` (`blocking` by default,
+  `request_changes` or `never`). The review check fails after posting its comment
+  when findings reach the threshold, so requiring the check in branch protection
+  or rulesets blocks merging.
+- Review outcomes now carry the verdict and whether blocking findings were
+  reported.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

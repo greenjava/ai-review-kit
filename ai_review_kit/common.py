@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -34,6 +35,21 @@ class Review(BaseModel):
     verdict: Literal["approve", "request_changes"]
     summary: str = ""
     comments: list[Finding] = Field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ReviewOutcome:
+    body: str
+    blocking: bool = False
+    verdict: str | None = None
+
+
+def review_outcome(review: Review) -> ReviewOutcome:
+    return ReviewOutcome(
+        body=format_review(review),
+        blocking=any(finding.severity == "blocking" for finding in review.comments),
+        verdict=review.verdict,
+    )
 
 
 VERDICT_LABELS = {

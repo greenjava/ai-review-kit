@@ -48,6 +48,14 @@ on:
         type: string
         required: false
         default: ai-review
+      block_on:
+        description: >-
+          Merge-gate threshold: "blocking" (default, fail the check on
+          severity=blocking findings), "request_changes" (fail on any
+          request_changes verdict) or "never" (advisory only).
+        type: string
+        required: false
+        default: blocking
     secrets:
       LLM_API_KEY:
         required: false
@@ -162,6 +170,7 @@ jobs:
           MISTRAL_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_API_BASE: ${{ inputs.api_base }}
           LLM_REASONING_EFFORT: ${{ inputs.reasoning_effort }}
+          REVIEW_BLOCK_ON: ${{ inputs.block_on }}
           TEST_RESULTS: ${{ runner.temp }}/tests/test-results.txt
           REVIEW_INSTRUCTIONS: ${{ inputs.instructions_path }}
         run: PYTHONPATH="$GITHUB_WORKSPACE/.ai-review-kit" python -m ai_review_kit.pr_reviewer

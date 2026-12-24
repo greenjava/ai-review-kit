@@ -17,7 +17,7 @@ jobs:
       actions: read
       contents: read
       pull-requests: write
-    uses: greenjava/ai-review-kit/.github/workflows/review.yml@v0.3.0
+    uses: greenjava/ai-review-kit/.github/workflows/review.yml@v0.4.0
     with:
       # backend: litellm is the default. Use backend: mistral-agents with a
       # Mistral model ID (e.g. mistral-5-flash) for the Mistral Agents SDK.

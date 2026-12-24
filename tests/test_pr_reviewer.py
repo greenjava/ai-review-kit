@@ -80,8 +80,8 @@ def test_litellm_read_is_allowed_and_missing_test_results_stop_the_run(
 
     result = litellm_backend.review_diff("diff", completion_fn=completion)
 
-    assert result.startswith("Stopped: ")
-    assert result.endswith("No test results: write them to test-results.txt.")
+    assert result.body.startswith("Stopped: ")
+    assert result.body.endswith("No test results: write them to test-results.txt.")
     tool_messages = [
         message
         for call in completion.calls
@@ -111,10 +111,11 @@ def test_litellm_with_test_results_submit_review_returns_the_verdict(
 
     result = litellm_backend.review_diff("diff", completion_fn=completion)
 
-    assert result.startswith("## 🤖 AI code review — ✅ Approved")
-    assert "All good." in result
-    assert "### 🔵 Suggestion" in result
-    assert "1. **`more.py`** — All tests pass." in result
+    assert result.body.startswith("## 🤖 AI code review — ✅ Approved")
+    assert "All good." in result.body
+    assert "### 🔵 Suggestion" in result.body
+    assert "1. **`more.py`** — All tests pass." in result.body
+    assert result.blocking is False
     tool_messages = [
         message
         for call in completion.calls
@@ -132,7 +133,7 @@ def test_litellm_answer_without_tool_call_is_an_invalid_review(
 
     result = litellm_backend.review_diff("diff", completion_fn=completion)
 
-    assert result.startswith("Invalid review: ")
+    assert result.body.startswith("Invalid review: ")
 
 
 def test_litellm_unknown_tools_are_denied_and_the_review_can_continue(
@@ -154,10 +155,11 @@ def test_litellm_unknown_tools_are_denied_and_the_review_can_continue(
 
     result = litellm_backend.review_diff("diff", completion_fn=completion)
 
-    assert result.startswith("## 🤖 AI code review — ⚠️ Changes requested")
-    assert "One issue." in result
-    assert "### 🔴 Blocking" in result
-    assert "1. **`more.py`** — more.py, f: bug." in result
+    assert result.body.startswith("## 🤖 AI code review — ⚠️ Changes requested")
+    assert "One issue." in result.body
+    assert "### 🔴 Blocking" in result.body
+    assert "1. **`more.py`** — more.py, f: bug." in result.body
+    assert result.blocking is True
     tool_messages = [
         message
         for call in completion.calls
@@ -204,7 +206,7 @@ def test_litellm_missing_model_fails_cleanly(
 
     result = litellm_backend.review_diff("diff", completion_fn=completion)
 
-    assert result == "Failed: LLM_MODEL is not set"
+    assert result.body == "Failed: LLM_MODEL is not set"
 
 
 # --- Mistral Agents SDK backend -------------------------------------------
@@ -236,8 +238,8 @@ def test_mistral_agents_without_test_results_stops_the_run(
 
     result = mistral_agents_backend.review_diff("diff", agent=agent)
 
-    assert result.startswith("Stopped: ")
-    assert result.endswith("No test results: write them to test-results.txt.")
+    assert result.body.startswith("Stopped: ")
+    assert result.body.endswith("No test results: write them to test-results.txt.")
     model.assert_consumed()
 
 
@@ -256,9 +258,9 @@ def test_mistral_agents_with_test_results_returns_a_typed_review(
 
     result = mistral_agents_backend.review_diff("diff", agent=agent)
 
-    assert result.startswith("## 🤖 AI code review — ✅ Approved")
-    assert "Summary." in result
-    assert "1. **`more.py`** — All tests pass." in result
+    assert result.body.startswith("## 🤖 AI code review — ✅ Approved")
+    assert "Summary." in result.body
+    assert "1. **`more.py`** — All tests pass." in result.body
     model.assert_consumed()
 
 
@@ -271,7 +273,7 @@ def test_mistral_agents_invalid_answer_is_a_value(
 
     result = mistral_agents_backend.review_diff("diff", agent=agent)
 
-    assert result.startswith("Invalid review: ")
+    assert result.body.startswith("Invalid review: ")
 
 
 # --- Shared behavior and backend dispatch ----------------------------------
@@ -295,7 +297,7 @@ def test_unknown_backend_fails_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
 
     result = pr_reviewer.review_diff("diff")
 
-    assert result.startswith("Failed: unknown REVIEW_BACKEND")
+    assert result.body.startswith("Failed: unknown REVIEW_BACKEND")
 
 
 def test_format_review_groups_findings_by_severity() -> None:
@@ -328,3 +330,59 @@ def test_format_review_without_findings() -> None:
 
     assert text.startswith("## 🤖 AI code review — ✅ Approved")
     assert "_No findings._" in text
+
+
+def test_should_block_modes() -> None:
+    blocking = common.ReviewOutcome(
+        body="", blocking=True, verdict="request_changes"
+    )
+    warning = common.ReviewOutcome(
+        body="", blocking=False, verdict="request_changes"
+    )
+    approved = common.ReviewOutcome(body="", blocking=False, verdict="approve")
+
+    assert pr_reviewer.should_block(blocking, "blocking") is True
+    assert pr_reviewer.should_block(warning, "blocking") is False
+    assert pr_reviewer.should_block(warning, "request_changes") is True
+    assert pr_reviewer.should_block(approved, "request_changes") is False
+    assert pr_reviewer.should_block(blocking, "never") is False
+    with pytest.raises(ValueError):
+        pr_reviewer.should_block(blocking, "unknown")
+
+
+def test_main_fails_when_blocking_findings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REVIEW_BLOCK_ON", "blocking")
+    monkeypatch.setattr(common, "git", lambda *args: "diff")
+    posted: list[str] = []
+    monkeypatch.setattr(common, "post", posted.append)
+    monkeypatch.setattr(
+        pr_reviewer,
+        "review_diff",
+        lambda diff: common.ReviewOutcome(
+            body="body", blocking=True, verdict="request_changes"
+        ),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        pr_reviewer.main()
+
+    assert exc.value.code == 1
+    assert posted == ["body"]
+
+
+def test_main_succeeds_when_advisory(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REVIEW_BLOCK_ON", "never")
+    monkeypatch.setattr(common, "git", lambda *args: "diff")
+    posted: list[str] = []
+    monkeypatch.setattr(common, "post", posted.append)
+    monkeypatch.setattr(
+        pr_reviewer,
+        "review_diff",
+        lambda diff: common.ReviewOutcome(
+            body="body", blocking=True, verdict="request_changes"
+        ),
+    )
+
+    pr_reviewer.main()
+
+    assert posted == ["body"]

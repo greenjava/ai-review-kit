@@ -20,9 +20,10 @@ from .common import (
     MAX_TOOL_CHARS,
     TIMEOUT_SECONDS,
     Review,
-    format_review,
+    ReviewOutcome,
     instructions,
     read_file as read_file_at_head,
+    review_outcome,
     test_results_file,
 )
 
@@ -157,7 +158,7 @@ def _completion_kwargs(messages: list[dict[str, Any]]) -> dict[str, Any]:
     return kwargs
 
 
-def review_diff(diff: str, completion_fn: Any = litellm.completion) -> str:
+def review_diff(diff: str, completion_fn: Any = litellm.completion) -> ReviewOutcome:
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": instructions()},
         {
@@ -168,16 +169,16 @@ def review_diff(diff: str, completion_fn: Any = litellm.completion) -> str:
     deadline = time.monotonic() + TIMEOUT_SECONDS
     for _ in range(MAX_STEPS):
         if time.monotonic() > deadline:
-            return "Stopped: the review took more than 15 minutes."
+            return ReviewOutcome(body="Stopped: the review took more than 15 minutes.")
         try:
             response = completion_fn(**_completion_kwargs(messages))
         except Exception as exc:
-            return f"Failed: {exc}"
+            return ReviewOutcome(body=f"Failed: {exc}")
         message = response.choices[0].message
         tool_calls = getattr(message, "tool_calls", None) or []
         if not tool_calls:
             content = getattr(message, "content", None)
-            return f"Invalid review: expected submit_review, got: {content!r}"
+            return ReviewOutcome(body=f"Invalid review: expected submit_review, got: {content!r}")
         messages.append(_assistant_message(message, tool_calls))
         for call in tool_calls:
             name = call.function.name
@@ -188,17 +189,17 @@ def review_diff(diff: str, completion_fn: Any = litellm.completion) -> str:
                 arguments = None
             if name == "submit_review":
                 if not isinstance(arguments, dict):
-                    return f"Invalid review: invalid JSON arguments: {raw_arguments!r}"
+                    return ReviewOutcome(body=f"Invalid review: invalid JSON arguments: {raw_arguments!r}")
                 try:
-                    return format_review(Review.model_validate(arguments))
+                    return review_outcome(Review.model_validate(arguments))
                 except ValidationError as exc:
-                    return f"Invalid review: {exc}"
+                    return ReviewOutcome(body=f"Invalid review: {exc}")
             if not isinstance(arguments, dict):
                 output, stop = f"Error: invalid JSON arguments: {raw_arguments!r}", None
             else:
                 output, stop = _execute_tool(name, arguments)
             if stop:
-                return stop
+                return ReviewOutcome(body=stop)
             messages.append(
                 {
                     "role": "tool",
@@ -207,7 +208,7 @@ def review_diff(diff: str, completion_fn: Any = litellm.completion) -> str:
                     "content": output,
                 }
             )
-    return "Stopped: the review ended without a final verdict."
+    return ReviewOutcome(body="Stopped: the review ended without a final verdict.")
 
 
 __all__ = ["MAX_TOOL_CHARS", "TOOLS", "review_diff"]

@@ -20,9 +20,10 @@ from mistralai import agents
 from .common import (
     TIMEOUT_SECONDS,
     Review,
-    format_review,
+    ReviewOutcome,
     instructions,
     read_file as read_file_at_head,
+    review_outcome,
     test_results_file,
 )
 
@@ -74,7 +75,7 @@ def ci_policy(
     return agents.DenyApproval()
 
 
-async def review_pr(agent: agents.Agent, diff: str) -> str:
+async def review_pr(agent: agents.Agent, diff: str) -> ReviewOutcome:
     session = await agent.start_session(on_approval=ci_policy)
     try:
         state = await session.run(diff, timeout=TIMEOUT_SECONDS)
@@ -82,24 +83,24 @@ async def review_pr(agent: agents.Agent, diff: str) -> str:
         await session.cancel()
     match state:
         case agents.Completed(output=agents.InvalidOutput(error=error)):
-            return f"Invalid review: {error}"
+            return ReviewOutcome(body=f"Invalid review: {error}")
         case agents.Completed(output=Review() as review):
-            return format_review(review)
+            return review_outcome(review)
         case agents.Blocked(callbacks=callbacks):
             asked = ", ".join(callback.title for callback in callbacks)
-            return f"Stopped: {asked} No test results: write them to {test_results_file()}."
+            return ReviewOutcome(body=f"Stopped: {asked} No test results: write them to {test_results_file()}.")
         case agents.Running():
-            return "Stopped: the review took more than 15 minutes."
+            return ReviewOutcome(body="Stopped: the review took more than 15 minutes.")
         case agents.Failed(error=error):
-            return f"Failed: {error.message}"
+            return ReviewOutcome(body=f"Failed: {error.message}")
         case other:
-            return f"No review: the turn ended as {type(other).__name__}."
+            return ReviewOutcome(body=f"No review: the turn ended as {type(other).__name__}.")
 
 
-def review_diff(diff: str, agent: agents.Agent | None = None) -> str:
+def review_diff(diff: str, agent: agents.Agent | None = None) -> ReviewOutcome:
     if agent is None:
         try:
             agent = build_agent()
         except ValueError as exc:
-            return f"Failed: {exc}"
+            return ReviewOutcome(body=f"Failed: {exc}")
     return asyncio.run(review_pr(agent, diff))
