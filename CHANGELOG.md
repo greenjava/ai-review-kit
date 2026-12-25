@@ -4,6 +4,16 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-25
+
+### Fixed
+
+- Validate inline comment line numbers against the PR diff before calling the
+  GitHub reviews API. Findings on unchanged files or lines outside diff hunks
+  stay in the review summary with `file:line`, so one invalid inline location no
+  longer rejects the whole review and loses all inline comments.
+- Clarify prompt guidance that inline line numbers must belong to diff hunks.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

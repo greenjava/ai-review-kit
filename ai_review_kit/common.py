@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,8 +21,9 @@ DEFAULT_INSTRUCTIONS = (
     "errors, partial failures, stale async state, edge cases, resource bounds, "
     "security and misleading UI values. Submit your verdict with submit_review: a "
     "short summary and one finding per issue with severity (blocking, warning or "
-    "suggestion), file path, new-file line number when it applies to a changed line, "
-    "and a concise markdown comment naming the function when relevant. Use blocking "
+    "suggestion), file path, new-file line number when it applies to a line inside the "
+    "diff (changed or context line in a hunk; omit for file-wide or unchanged-file "
+    "findings), and a concise markdown comment naming the function when relevant. Use blocking "
     "for real bugs, panics, data loss, security issues, wrong or unavailable data "
     "shown as valid, and failing format/lint/build/tests; report CI failures from "
     "test_results as blocking findings. Only report actionable issues; skip style "
@@ -175,13 +177,25 @@ def search_code(query: str) -> str:
     return text
 
 
-def format_review(review: Review, exclude_inline: bool = False) -> str:
-    inline_count = sum(1 for finding in review.comments if is_inline(finding))
-    comments = (
-        [finding for finding in review.comments if not is_inline(finding)]
-        if exclude_inline
-        else review.comments
-    )
+def format_review(
+    review: Review,
+    exclude_inline: bool = False,
+    exclude_ids: set[int] | None = None,
+    inline_count: int | None = None,
+) -> str:
+    excluded = exclude_ids or set()
+    if inline_count is None:
+        inline_count = (
+            sum(1 for finding in review.comments if is_inline(finding))
+            if exclude_inline
+            else 0
+        )
+    comments = [
+        finding
+        for finding in review.comments
+        if id(finding) not in excluded
+        and not (exclude_inline and is_inline(finding))
+    ]
     lines = [
         f"## 🤖 AI code review — {VERDICT_LABELS[review.verdict]}",
         "",
@@ -190,7 +204,7 @@ def format_review(review: Review, exclude_inline: bool = False) -> str:
     if summary:
         lines += [summary, ""]
     if not comments:
-        if exclude_inline and inline_count:
+        if inline_count:
             lines.append(f"_{inline_count} finding(s) posted as inline comments._")
         else:
             lines.append("_No findings._")
@@ -202,12 +216,15 @@ def format_review(review: Review, exclude_inline: bool = False) -> str:
         lines += [f"### {title}", ""]
         for number, finding in enumerate(findings, start=1):
             path = finding.file.strip()
-            location = f"`{path}`" if path else "_general_"
+            if path and finding.line and finding.line > 0:
+                location = f"`{path}:{finding.line}`"
+            else:
+                location = f"`{path}`" if path else "_general_"
             comment = (
                 finding.comment.strip().replace("\r\n", "\n").replace("\n", "\n   ")
             )
             lines += [f"{number}. **{location}** — {comment}", ""]
-    if exclude_inline and inline_count:
+    if inline_count:
         lines += ["", f"_{inline_count} finding(s) posted as inline comments._"]
     lines += [
         "<sub>Advisory AI review — required CI checks and human review remain the merge gate.</sub>"
@@ -225,21 +242,64 @@ def post(body: str) -> None:
     )
 
 
-def post_review(outcome: ReviewOutcome) -> None:
+def diff_valid_lines(diff: str) -> dict[str, set[int]]:
+    """Map new-file paths to new-file line numbers present in diff hunks."""
+    files: dict[str, set[int]] = {}
+    current: str | None = None
+    new_line: int | None = None
+    for raw in diff.splitlines():
+        if raw.startswith("diff --git "):
+            current = None
+            new_line = None
+            continue
+        if raw.startswith("+++ b/"):
+            current = raw[6:].strip().removeprefix("./")
+            files.setdefault(current, set())
+            continue
+        if raw.startswith("+++ ") or raw.startswith("--- "):
+            continue
+        if raw.startswith("@@"):
+            match = re.search(r"\+(\d+)", raw)
+            new_line = int(match.group(1)) if match and current else None
+            continue
+        if current is None or new_line is None:
+            continue
+        if raw.startswith("+"):
+            files[current].add(new_line)
+            new_line += 1
+        elif raw.startswith(" "):
+            files[current].add(new_line)
+            new_line += 1
+        elif raw.startswith("-") or raw.startswith("\\"):
+            continue
+    return files
+
+
+def post_review(outcome: ReviewOutcome, diff: str = "") -> None:
     number = os.environ.get("PR_NUMBER")
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
     review = outcome.review
-    inline = (
-        [finding for finding in review.comments if is_inline(finding)]
-        if review is not None
-        else []
-    )
+    valid_lines = diff_valid_lines(diff) if diff else None
+    inline = []
+    if review is not None:
+        for finding in review.comments:
+            if not is_inline(finding):
+                continue
+            if valid_lines is not None:
+                path = finding.file.strip().removeprefix("./")
+                if finding.line not in valid_lines.get(path, set()):
+                    continue
+            inline.append(finding)
     if not number or not repo or not inline or review is None:
         post(outcome.body)
         return
     payload: dict[str, object] = {
         "event": "COMMENT",
-        "body": format_review(review, exclude_inline=True),
+        "body": format_review(
+            review,
+            exclude_ids={id(finding) for finding in inline},
+            inline_count=len(inline),
+        ),
         "comments": [
             {
                 "path": finding.file.strip(),

@@ -427,6 +427,57 @@ def test_post_review_posts_inline_comments(monkeypatch: pytest.MonkeyPatch) -> N
     assert "1 finding(s) posted as inline comments." in payload["body"]
 
 
+def test_post_review_validates_inline_lines_against_diff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PR_NUMBER", "10")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("HEAD", "abc123")
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(common.subprocess, "run", fake_run)
+    diff = """diff --git a/app.rs b/app.rs
+--- a/app.rs
++++ b/app.rs
+@@ -8,2 +8,3 @@
+ context
++added
+ tail
+"""
+    outcome = common.review_outcome(
+        common.Review(
+            verdict="request_changes",
+            summary="Two findings.",
+            comments=[
+                common.Finding(
+                    severity="blocking", file="app.rs", line=9, comment="changed line"
+                ),
+                common.Finding(
+                    severity="warning", file="other.rs", line=12, comment="not in diff"
+                ),
+            ],
+        )
+    )
+
+    common.post_review(outcome, diff)
+
+    payload = json.loads(calls[0][1]["input"])
+    assert payload["comments"] == [
+        {
+            "path": "app.rs",
+            "line": 9,
+            "side": "RIGHT",
+            "body": "**🔴 Blocking**\n\nchanged line",
+        }
+    ]
+    assert "`other.rs:12`" in payload["body"]
+    assert "not in diff" in payload["body"]
+
+
 def test_should_block_modes() -> None:
     blocking = common.ReviewOutcome(
         body="", blocking=True, verdict="request_changes"

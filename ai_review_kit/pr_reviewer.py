@@ -48,7 +48,7 @@ def main() -> None:
     head = os.environ.get("HEAD", "HEAD")
     diff = common.git("diff", f"{base}...{head}")
     outcome = review_diff(diff)
-    common.post_review(outcome)
+    common.post_review(outcome, diff)
     mode = os.environ.get("REVIEW_BLOCK_ON", "blocking").strip().lower() or "blocking"
     try:
         block = should_block(outcome, mode)

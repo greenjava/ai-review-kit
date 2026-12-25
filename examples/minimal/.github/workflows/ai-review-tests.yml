@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   tests:
-    uses: greenjava/ai-review-kit/.github/workflows/tests.yml@v0.6.0
+    uses: greenjava/ai-review-kit/.github/workflows/tests.yml@v0.6.1
     with:
       test_command: go test ./...
       go_version: '1.26.x'
