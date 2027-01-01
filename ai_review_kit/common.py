@@ -238,7 +238,10 @@ def post(body: str) -> None:
         print(body)
         return
     subprocess.run(
-        ["gh", "pr", "review", number, "--comment", "--body", body], check=True
+        ["gh", "pr", "review", number, "--comment", "--body-file", "-"],
+        input=body,
+        text=True,
+        check=True,
     )
 
 

@@ -489,6 +489,28 @@ def test_post_review_posts_inline_comments(monkeypatch: pytest.MonkeyPatch) -> N
     assert "1 finding(s) posted as inline comments." in payload["body"]
 
 
+def test_post_review_streams_large_fallback_body_via_stdin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PR_NUMBER", "10")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(common.subprocess, "run", fake_run)
+    body = "x" * 200_000
+
+    common.post(body)
+
+    args, kwargs = calls[0]
+    assert args == ["gh", "pr", "review", "10", "--comment", "--body-file", "-"]
+    assert kwargs["input"] == body
+    assert all(body not in arg for arg in args)
+
+
 def test_post_review_validates_inline_lines_against_diff(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -4,6 +4,14 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.4] - 2027-01-01
+
+### Fixed
+
+- Stream the fallback review comment body through `gh pr review --body-file -`
+  instead of passing it as a command-line argument, so large reviews no longer
+  fail with `OSError: [Errno 7] Argument list too long: 'gh'`.
+
 ## [0.6.3] - 2027-01-01
 
 ### Fixed
