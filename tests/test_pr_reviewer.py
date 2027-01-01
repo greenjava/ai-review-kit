@@ -23,14 +23,13 @@ def tool_call(name: str, arguments: dict[str, object], call_id: str = "call_1"):
     )
 
 
-def response(*tool_calls, content: str | None = None):
-    return SimpleNamespace(
-        choices=[
-            SimpleNamespace(
-                message=SimpleNamespace(content=content, tool_calls=list(tool_calls))
-            )
-        ]
-    )
+def response(
+    *tool_calls, content: str | None = None, reasoning_content: str | None = None
+):
+    message = SimpleNamespace(content=content, tool_calls=list(tool_calls))
+    if reasoning_content is not None:
+        message.reasoning_content = reasoning_content
+    return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
 
 class ScriptedCompletion:
@@ -134,6 +133,40 @@ def test_litellm_answer_without_tool_call_is_an_invalid_review(
     result = litellm_backend.review_diff("diff", completion_fn=completion)
 
     assert result.body.startswith("Invalid review: ")
+
+
+def test_litellm_replays_reasoning_content_on_assistant_messages(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sandbox(monkeypatch, tmp_path)
+    init_git_repo(tmp_path)
+    completion = ScriptedCompletion(
+        [
+            response(
+                tool_call("read_file", {"path": "more.py"}),
+                reasoning_content="Read more.py first.",
+            ),
+            response(
+                tool_call(
+                    "submit_review",
+                    {"verdict": "approve", "summary": "All good.", "comments": []},
+                    "call_2",
+                ),
+                reasoning_content="Now submit.",
+            ),
+        ]
+    )
+
+    result = litellm_backend.review_diff("diff", completion_fn=completion)
+
+    assert result.body.startswith("## 🤖 AI code review — ✅ Approved")
+    assistant_messages = [
+        message
+        for message in completion.calls[1]["messages"]
+        if message["role"] == "assistant"
+    ]
+    assert assistant_messages[0]["reasoning_content"] == "Read more.py first."
+    assert assistant_messages[0]["tool_calls"][0]["function"]["name"] == "read_file"
 
 
 def test_litellm_unknown_tools_are_denied_and_the_review_can_continue(

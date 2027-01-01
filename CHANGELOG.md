@@ -4,6 +4,16 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.2] - 2027-01-01
+
+### Fixed
+
+- Replay the assistant `reasoning_content` across tool-call iterations in the
+  LiteLLM backend. Reasoning models such as DeepSeek V4.1 Flash on OpenRouter
+  require their previous reasoning back when tools are present; dropping it lost
+  their plan and made them repeat tool calls until the step limit without a
+  final verdict.
+
 ## [0.6.1] - 2026-12-25
 
 ### Fixed

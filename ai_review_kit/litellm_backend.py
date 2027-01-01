@@ -162,7 +162,7 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> tuple[str, str | None
 
 
 def _assistant_message(message: Any, tool_calls: list[Any]) -> dict[str, Any]:
-    return {
+    assistant = {
         "role": "assistant",
         "content": getattr(message, "content", None) or "",
         "tool_calls": [
@@ -177,6 +177,13 @@ def _assistant_message(message: Any, tool_calls: list[Any]) -> dict[str, Any]:
             for call in tool_calls
         ],
     }
+    # Reasoning models such as DeepSeek V4.1 require their reasoning back on
+    # later requests when tools are present; dropping it loses their plan and
+    # makes them repeat tool calls until the step limit.
+    reasoning_content = getattr(message, "reasoning_content", None)
+    if isinstance(reasoning_content, str) and reasoning_content:
+        assistant["reasoning_content"] = reasoning_content
+    return assistant
 
 
 def _completion_kwargs(messages: list[dict[str, Any]]) -> dict[str, Any]:
