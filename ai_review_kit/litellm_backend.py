@@ -28,7 +28,7 @@ from .common import (
     test_results_file,
 )
 
-MAX_STEPS = int(os.environ.get("REVIEW_MAX_STEPS", "12"))
+MAX_STEPS = int(os.environ.get("REVIEW_MAX_STEPS", "30"))
 STEP_TIMEOUT_SECONDS = int(os.environ.get("REVIEW_STEP_TIMEOUT", "120"))
 
 TOOLS: list[dict[str, Any]] = [
@@ -186,7 +186,9 @@ def _assistant_message(message: Any, tool_calls: list[Any]) -> dict[str, Any]:
     return assistant
 
 
-def _completion_kwargs(messages: list[dict[str, Any]]) -> dict[str, Any]:
+def _completion_kwargs(
+    messages: list[dict[str, Any]], *, force_submit: bool = False
+) -> dict[str, Any]:
     model = os.environ.get("LLM_MODEL", "").strip()
     if not model:
         raise ValueError("LLM_MODEL is not set")
@@ -194,7 +196,11 @@ def _completion_kwargs(messages: list[dict[str, Any]]) -> dict[str, Any]:
         "model": model,
         "messages": messages,
         "tools": TOOLS,
-        "tool_choice": "auto",
+        "tool_choice": (
+            {"type": "function", "function": {"name": "submit_review"}}
+            if force_submit
+            else "auto"
+        ),
         "timeout": STEP_TIMEOUT_SECONDS,
     }
     api_key = os.environ.get("LLM_API_KEY", "").strip()
@@ -218,11 +224,15 @@ def review_diff(diff: str, completion_fn: Any = litellm.completion) -> ReviewOut
         },
     ]
     deadline = time.monotonic() + TIMEOUT_SECONDS
-    for _ in range(MAX_STEPS):
+    for step in range(MAX_STEPS):
         if time.monotonic() > deadline:
             return ReviewOutcome(body="Stopped: the review took more than 15 minutes.")
         try:
-            response = completion_fn(**_completion_kwargs(messages))
+            response = completion_fn(
+                **_completion_kwargs(
+                    messages, force_submit=step == MAX_STEPS - 1
+                )
+            )
         except Exception as exc:
             return ReviewOutcome(body=f"Failed: {exc}")
         message = response.choices[0].message

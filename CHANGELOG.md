@@ -4,6 +4,14 @@ All notable changes to `ai-review-kit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.3] - 2027-01-01
+
+### Fixed
+
+- Raise the LiteLLM review step budget from 12 to 30 and force the
+  `submit_review` tool on the final step, so large pull requests that need more
+  file reads still return a verdict instead of stopping without one.
+
 ## [0.6.2] - 2027-01-01
 
 ### Fixed

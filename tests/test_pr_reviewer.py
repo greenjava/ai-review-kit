@@ -169,6 +169,35 @@ def test_litellm_replays_reasoning_content_on_assistant_messages(
     assert assistant_messages[0]["tool_calls"][0]["function"]["name"] == "read_file"
 
 
+def test_litellm_last_step_forces_submit_review_tool(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sandbox(monkeypatch, tmp_path)
+    init_git_repo(tmp_path)
+    monkeypatch.setattr(litellm_backend, "MAX_STEPS", 2)
+    completion = ScriptedCompletion(
+        [
+            response(tool_call("read_file", {"path": "more.py"})),
+            response(
+                tool_call(
+                    "submit_review",
+                    {"verdict": "approve", "summary": "All good.", "comments": []},
+                    "call_2",
+                )
+            ),
+        ]
+    )
+
+    result = litellm_backend.review_diff("diff", completion_fn=completion)
+
+    assert result.body.startswith("## 🤖 AI code review — ✅ Approved")
+    assert completion.calls[0]["tool_choice"] == "auto"
+    assert completion.calls[1]["tool_choice"] == {
+        "type": "function",
+        "function": {"name": "submit_review"},
+    }
+
+
 def test_litellm_unknown_tools_are_denied_and_the_review_can_continue(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
